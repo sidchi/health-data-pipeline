@@ -9,6 +9,7 @@ credentials.json
 WhoopExport-*.json
 exports/
 /insights/
+.local-run/
 *.duckdb
 *.duckdb.wal
 
