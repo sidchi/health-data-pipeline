@@ -4,7 +4,7 @@
   a multi-marker illness signal and per-source ISO-week summaries.
 * :mod:`.narrative` — a deterministic template narrator and an opt-in,
   provider-agnostic LLM narrator with a numeric grounding check.
-* :mod:`.render` — Markdown output.
+* :mod:`.render` — Markdown output and atomic report files.
 
 Run ``python -m health_pipeline.insights --help`` for the job's CLI.
 """
@@ -36,7 +36,7 @@ from .narrative import (
     TemplateNarrator,
     ungrounded_numbers,
 )
-from .render import to_markdown
+from .render import report_stem, to_markdown, write_reports
 
 __all__ = [
     "METRICS",
@@ -58,9 +58,11 @@ __all__ = [
     "analyse_days",
     "detect_anomalies",
     "iso_week",
+    "report_stem",
     "robust_baseline",
     "to_markdown",
     "ungrounded_numbers",
     "week_bounds",
     "weekly_summaries",
+    "write_reports",
 ]

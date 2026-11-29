@@ -325,24 +325,29 @@ class HealthDataset:
         on the same scale. Within a source, the longest non-nap sleep provides the
         night's metrics and naps are counted separately (the same rule as the
         WHOOP daily summary).
+
+        The view depends only on the set of records, not on the order they were
+        added in: a dataset read back from the DuckDB store (ordered by key)
+        yields the same view as one loaded straight from the export.
         """
+        ordered = self.sorted()
         out: dict[str, dict[str, dict[str, Any]]] = {}
 
         def row(day: date, source: Source) -> dict[str, Any]:
             return out.setdefault(day.isoformat(), {}).setdefault(source.value, {})
 
         skip = {"source", "day"}
-        for rec in self.recovery:
+        for rec in ordered.recovery:
             row(rec.day, rec.source).update(
                 {k: v for k, v in asdict(rec).items() if k not in skip and v is not None}
             )
-        for act in self.activity:
+        for act in ordered.activity:
             row(act.day, act.source).update(
                 {k: v for k, v in asdict(act).items() if k not in skip and v is not None}
             )
 
         grouped: dict[tuple[date, Source], list[SleepSession]] = {}
-        for s in self.sleep:
+        for s in ordered.sleep:
             grouped.setdefault((s.day, s.source), []).append(s)
         for (day, source), sessions in grouped.items():
             target = row(day, source)
@@ -357,7 +362,7 @@ class HealthDataset:
                     if (value := getattr(night, name)) is not None:
                         target[f"sleep_{name}"] = value
 
-        for w in self.workouts:
+        for w in ordered.workouts:
             row(w.day, w.source).setdefault("workouts", []).append(
                 {"sport": w.sport.value, "duration_s": w.duration_s, "energy_kj": w.energy_kj}
             )

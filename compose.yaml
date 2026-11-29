@@ -1,0 +1,54 @@
+# One-command local run on synthetic sample data:
+#
+#   docker compose up --build        # then open http://localhost:8080
+#   docker compose down -v           # stop and delete the data volume
+#
+# `pipeline` runs once (python -m health_pipeline.run): it loads the committed
+# synthetic WHOOP sample into DuckDB and publishes the dashboard's daily view and
+# the weekly insight reports into the `pipeline-data` volume, then exits.
+# `dashboard` starts only after it succeeded, and serves the app plus that
+# output, read-only. Re-running `up` re-runs the pipeline; identical inputs are
+# skipped, so it is a no-op.
+#
+# For your own exports, layer compose.own-data.yaml on top (see that file). It
+# uses a separate volume, so personal data never mixes with the sample.
+
+name: health-data-pipeline
+
+services:
+  pipeline:
+    build:
+      context: .
+    image: health-data-pipeline/pipeline:local
+    command: ["--data-dir", "/data"]
+    volumes:
+      - pipeline-data:/data
+    # The job is offline by design (template narrative, local files only).
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  dashboard:
+    build:
+      context: ./dashboard
+    image: health-data-pipeline/dashboard:local
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    ports:
+      # Loopback only: this serves health data, even if it is only the sample.
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
+    volumes:
+      - pipeline-data:/srv/pipeline:ro
+    read_only: true
+    tmpfs:
+      - /tmp # nginx-unprivileged keeps its pid file and temp paths here
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  pipeline-data:

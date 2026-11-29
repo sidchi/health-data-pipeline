@@ -171,6 +171,9 @@ def test_repository_archive_ships_only_the_function(repo_build: pf.BuildResult) 
     )
     assert not [f for f in files if f.startswith(prefixes)]
     assert not [f for f in files if f.endswith((".md", ".json"))]
+    # Allow-list the top level, so a new root file (a Dockerfile, a Compose
+    # file) cannot slip into the deployed function unnoticed.
+    assert {f for f in files if "/" not in f} == {"main.py", "requirements.txt"}
 
 
 def test_repository_archive_imports_in_isolation(
