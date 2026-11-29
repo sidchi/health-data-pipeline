@@ -190,6 +190,20 @@ class TestDataset:
         assert row["nap_count"] == 1
         assert row["nap_time_asleep_s"] == 1500
 
+    def test_daily_lists_workouts_by_start_whatever_the_insertion_order(self) -> None:
+        """The DuckDB store reads records back by key, not in export order."""
+        run = workout(source_id="b-run", start=datetime(2026, 1, 6, 7, 0, tzinfo=IST))
+        walk = workout(
+            source_id="a-walk",
+            sport=Sport.WALKING,
+            start=datetime(2026, 1, 6, 18, 0, tzinfo=IST),
+            end=datetime(2026, 1, 6, 18, 45, tzinfo=IST),
+        )
+        forward = HealthDataset.of([run, walk]).daily()
+        assert HealthDataset.of([walk, run]).daily() == forward
+        sports = [w["sport"] for w in forward["2026-01-06"]["oura"]["workouts"]]
+        assert sports == ["running", "walking"]
+
     def test_daily_is_sorted_by_day(self) -> None:
         later = DailyActivity(source=Source.OURA, day=date(2026, 2, 1), steps=1)
         earlier = DailyActivity(source=Source.OURA, day=date(2025, 12, 1), steps=1)
