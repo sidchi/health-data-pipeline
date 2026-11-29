@@ -16,6 +16,77 @@ See [ROADMAP.md](ROADMAP.md) for where this is heading (multi-source schema, Duc
 > **Privacy:** this repository contains code and synthetic test fixtures only. Exports,
 > tokens and credentials are git-ignored and must never be committed.
 
+## Quick start: one command, sample data
+
+With Docker (Compose v2), no accounts and no credentials:
+
+```bash
+docker compose up --build
+# open http://localhost:8080  (dashboard)  and  http://localhost:8080/insights/  (weekly reports)
+docker compose down -v      # stop and delete the data volume
+```
+
+```
+ compose.yaml
+ ┌──────────────────────────────┐   pipeline-data volume        ┌────────────────────────────┐
+ │ pipeline  (runs once, exits) │   /data                       │ dashboard  (nginx :8080)   │
+ │ python -m health_pipeline.run│──▶ health.duckdb               │ static React build         │
+ │ sample → DuckDB → daily view │   public/data/daily.json ─────▶│ /data/daily.json  (ro)     │
+ │        → weekly insights     │   public/insights/*.json|md ──▶│ /insights/        (ro)     │
+ └──────────────────────────────┘                                └────────────────────────────┘
+   network: none, read-only rootfs,       starts only after the        127.0.0.1 only
+   non-root, all caps dropped             pipeline exited 0
+```
+
+The `pipeline` service loads the committed synthetic WHOOP sample into DuckDB, then publishes the
+dashboard's daily view and the weekly insight reports, all read back **from the store**, and
+exits. `dashboard` waits for it to succeed and serves the app plus that output. Running `up` again
+re-runs the pipeline. The sample is already loaded, so it is skipped and the outputs come out
+byte-identical. Set `DASHBOARD_PORT` to use a port other than 8080.
+
+The same job runs without Docker:
+
+```bash
+pip install -r requirements-pipeline.txt
+python -m health_pipeline.run --data-dir .local-run/       # git-ignored
+# .local-run/public/ now holds data/daily.json and insights/
+```
+
+**Your own exports.** [`compose.own-data.yaml`](compose.own-data.yaml) mounts `./exports`
+(git- and docker-ignored) read-only and writes to a separate `own-data` volume, so personal
+data never shares a volume with the sample:
+
+```bash
+mkdir -p exports && cp ~/Downloads/WhoopExport-2026-01-15.json exports/
+WHOOP_EXPORT=WhoopExport-2026-01-15.json \
+  docker compose -f compose.yaml -f compose.own-data.yaml up --build
+```
+
+The container runs as an unprivileged user, so the export must be readable by others (`chmod
+o+r`). Later exports add to the store instead of replacing it. Edit the overlay's `command` to
+load Oura (`--oura`) or Apple Health (`--apple-health`) files.
+
+Design choices worth knowing:
+
+* **The store is the source of truth.** The dashboard and reports are rebuilt from everything in
+  DuckDB, not from this run's files. That is what makes runs incremental. It also caught a real
+  bug: the daily view listed a day's workouts in insertion order, so the same records read back
+  from the store (ordered by key) gave a different file. `HealthDataset.daily()` now sorts first.
+* **Atomic publishing.** Every output file is written to a temp file and `os.replace`d, so nginx
+  never serves a half-written `daily.json` while a re-run is in progress.
+* **Only `public/` is served.** The volume is mounted read-only into nginx, and only its
+  `public/` directory is a document root. The DuckDB file is never reachable over HTTP, and a
+  test pins that.
+* **Small, locked-down images.** The pipeline image holds only `health_pipeline` and the sample
+  (no WHOOP exporter, no Google libraries; [`requirements-pipeline.txt`](requirements-pipeline.txt),
+  which a test checks against the package's imports). The dashboard image is a multi-stage build
+  onto `nginx-unprivileged`. Both run with a read-only root filesystem and no capabilities. The
+  pipeline has no network at all.
+* **Verified end to end in CI.** The `compose` job builds both images, starts the stack and runs
+  [`tools/compose_smoke.py`](tools/compose_smoke.py). It checks the served daily view equals the
+  committed one, the illness-week report equals `sample_data/insights/`, the store returns 404,
+  and a second pipeline run is a no-op.
+
 ## Architecture
 
 ```
@@ -367,7 +438,8 @@ pytest --cov=whoop_exporter --cov=health_pipeline --cov=main
 ```
 
 No network access or credentials are needed. CI runs lint and tests on Python 3.11 and 3.12,
-`terraform validate`, and the dashboard's lint, type-check, tests and build (Node 22).
+`terraform validate`, the dashboard's lint, type-check, tests and build (Node 22), and builds and
+smoke-tests the Docker Compose stack.
 
 Two layers of test doubles:
 
