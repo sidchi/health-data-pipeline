@@ -1,0 +1,31 @@
+# Run the same stack on your own exports instead of the synthetic sample:
+#
+#   mkdir -p exports && cp ~/Downloads/WhoopExport-2026-01-15.json exports/
+#   WHOOP_EXPORT=WhoopExport-2026-01-15.json \
+#     docker compose -f compose.yaml -f compose.own-data.yaml up --build
+#
+# exports/ is git-ignored and docker-ignored, and is mounted read-only. The
+# store and reports go to the `own-data` volume rather than `pipeline-data`, so
+# your data never lands in the sample's volume (or the other way round).
+# `docker compose -f compose.yaml -f compose.own-data.yaml down -v` deletes it.
+#
+# For Oura or Apple Health, change the command to --oura /input/<file>.json or
+# --apple-health /input/export.xml (each flag is repeatable).
+
+services:
+  pipeline:
+    command:
+      - --data-dir
+      - /data
+      - --whoop
+      - /input/${WHOOP_EXPORT:?set WHOOP_EXPORT to the name of a file in ./exports}
+    volumes:
+      - own-data:/data
+      - ./exports:/input:ro
+
+  dashboard:
+    volumes:
+      - own-data:/srv/pipeline:ro
+
+volumes:
+  own-data:

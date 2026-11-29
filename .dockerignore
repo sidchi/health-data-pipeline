@@ -1,0 +1,41 @@
+# The pipeline image COPYs only health_pipeline/, sample_data/ and
+# requirements-pipeline.txt; this keeps everything else (and anything personal)
+# out of the build context in the first place.
+# tests/test_docker.py checks every secret / personal-data pattern in
+# .gitignore is repeated here.
+
+# Local credentials and tokens
+.config.json
+.whoop_token.json
+.gdrive_token.json
+credentials.json
+.env
+*.env
+
+# Personal health data: exports, reports, stores, local runs
+WhoopExport-*.json
+exports/
+/insights/
+*.duckdb
+*.duckdb.wal
+.local-run/
+
+# Not needed in the image
+.git/
+.github/
+dashboard/
+infra/
+tests/
+tools/
+dist/
+**/__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

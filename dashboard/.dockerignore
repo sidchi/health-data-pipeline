@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+*.local
+# Your own data for local viewing — never in an image
+public/local/
+Dockerfile
+.dockerignore

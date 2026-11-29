@@ -1,0 +1,9 @@
+# Runtime dependencies of the health_pipeline package (python -m health_pipeline,
+# .insights, .run). This is all the Docker image installs: no Google or Cloud
+# Function dependencies. tests/test_docker.py checks it covers every import.
+# health_pipeline.connectors.apple_health: safe streaming parse of export.xml.
+defusedxml>=0.7.1
+# health_pipeline.store: local analytical store.
+duckdb>=1.1
+# health_pipeline.insights.narrative: opt-in LLM narrative (imported unconditionally).
+requests>=2.32.0
