@@ -28,7 +28,7 @@ from ..connectors import ConnectorError, get_connector
 from ..schema import HealthDataset, Source
 from .analysis import InsightOptions, WeeklySummary, weekly_summaries
 from .narrative import AnthropicClient, LLMError, LLMNarrator, Narrator, TemplateNarrator
-from .render import to_markdown
+from .render import write_reports
 
 log = logging.getLogger("health_pipeline.insights")
 
@@ -104,18 +104,6 @@ def latest_complete(summaries: Sequence[WeeklySummary]) -> list[WeeklySummary]:
     return sorted(best.values(), key=lambda s: (s.week, s.source.value))
 
 
-def _write(summaries: Sequence[WeeklySummary], output_dir: Path) -> list[Path]:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for s in summaries:
-        stem = output_dir / f"insights-{s.week}-{s.source.value}"
-        json_path, md_path = stem.with_suffix(".json"), stem.with_suffix(".md")
-        json_path.write_text(json.dumps(s.to_dict(), indent=2, ensure_ascii=False) + "\n", "utf-8")
-        md_path.write_text(to_markdown(s), "utf-8")
-        written += [json_path, md_path]
-    return written
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     args = _parse_args(argv)
@@ -136,7 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         summaries = [s.with_narrative(narrator.narrate(s)) for s in summaries]
 
     if args.output_dir:
-        for path in _write(summaries, args.output_dir):
+        for path in write_reports(summaries, args.output_dir):
             log.info("wrote %s", path)
     else:
         payload = {"weeks": [s.to_dict() for s in summaries]}
