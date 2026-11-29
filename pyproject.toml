@@ -21,6 +21,8 @@ ignore = [
 # Table and column names interpolated into SQL come only from the module's own
 # TABLES constant; every value is a bound parameter.
 "health_pipeline/store.py" = ["S608"]
+# CI-only smoke test: fixed docker commands and http://127.0.0.1 requests.
+"tools/compose_smoke.py" = ["S310", "S603", "S607"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

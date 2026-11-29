@@ -72,3 +72,29 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  compose:
+    # Builds both images and runs the stack exactly as `docker compose up` does
+    # locally, then checks it end to end (tools/compose_smoke.py).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Compose files
+        run: |
+          docker compose config --quiet
+          WHOOP_EXPORT=example.json \
+            docker compose -f compose.yaml -f compose.own-data.yaml config --quiet
+      - name: Build and start the stack
+        run: docker compose up --build --detach
+      - name: Smoke test
+        run: python -m tools.compose_smoke
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Tear down
+        if: always()
+        run: docker compose down --volumes
