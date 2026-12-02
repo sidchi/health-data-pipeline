@@ -24,6 +24,19 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "Recovery" })).toBeInTheDocument();
   });
 
+  it("links to the weekly insight reports, and hides the link when unset", async () => {
+    const { unmount } = render(<App fetchJson={serve(twoSources)} />);
+    expect(await screen.findByRole("link", { name: "Weekly insights" })).toHaveAttribute(
+      "href",
+      "insights/",
+    );
+    unmount();
+
+    render(<App fetchJson={serve(twoSources)} insightsUrl="" />);
+    await screen.findByRole("combobox", { name: "Source" });
+    expect(screen.queryByRole("link", { name: "Weekly insights" })).not.toBeInTheDocument();
+  });
+
   it("defaults to the source with the most days and can switch", async () => {
     const user = userEvent.setup();
     render(<App fetchJson={serve(twoSources)} />);

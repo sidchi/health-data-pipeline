@@ -14,4 +14,4 @@ The multi-source unified schema and connectors live in the sibling package
 :mod:`health_pipeline`.
 """
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"

@@ -19,6 +19,12 @@ import {
 } from "./data";
 
 export const DEFAULT_DATA_URL = import.meta.env.VITE_DAILY_URL ?? "data/daily.json";
+/**
+ * The weekly insight reports. Docker Compose (nginx autoindex) and the static
+ * demo site (tools/build_site.py) both serve them here; set
+ * VITE_INSIGHTS_URL="" to hide the link where they are not published.
+ */
+export const DEFAULT_INSIGHTS_URL = import.meta.env.VITE_INSIGHTS_URL ?? "insights/";
 
 const RANGES = [
   { label: "7 days", days: 7 },
@@ -41,6 +47,7 @@ interface AppProps {
   /** Injected in tests; defaults to the browser's fetch. */
   fetchJson?: (url: string) => Promise<unknown>;
   dataUrl?: string;
+  insightsUrl?: string;
 }
 
 /** FileReader rather than Blob.text(): the latter is missing from jsdom and older Safari. */
@@ -59,7 +66,11 @@ async function defaultFetchJson(url: string): Promise<unknown> {
   return response.json();
 }
 
-export function App({ fetchJson = defaultFetchJson, dataUrl = DEFAULT_DATA_URL }: AppProps) {
+export function App({
+  fetchJson = defaultFetchJson,
+  dataUrl = DEFAULT_DATA_URL,
+  insightsUrl = DEFAULT_INSIGHTS_URL,
+}: AppProps) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [source, setSource] = useState<string | null>(null);
   const [rangeDays, setRangeDays] = useState<number | null>(28);
@@ -119,10 +130,17 @@ export function App({ fetchJson = defaultFetchJson, dataUrl = DEFAULT_DATA_URL }
             )}
           </p>
         </div>
-        <label className="file-button">
-          Open daily.json…
-          <input type="file" accept="application/json,.json" onChange={onPickFile} />
-        </label>
+        <div className="header-actions">
+          {insightsUrl && (
+            <a className="file-button" href={insightsUrl}>
+              Weekly insights
+            </a>
+          )}
+          <label className="file-button">
+            Open daily.json…
+            <input type="file" accept="application/json,.json" onChange={onPickFile} />
+          </label>
+        </div>
       </header>
 
       {state.status === "loading" && <p role="status">Loading…</p>}
