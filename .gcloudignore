@@ -15,6 +15,7 @@ sample_data/
 tools/
 infra/
 dashboard/
+docs/
 Dockerfile
 .dockerignore
 compose*.yaml

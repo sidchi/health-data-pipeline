@@ -41,3 +41,4 @@ htmlcov/
 *.tfvars
 .site-build/
 site/
+docs/

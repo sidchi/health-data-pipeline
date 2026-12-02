@@ -120,7 +120,7 @@ def test_site_combines_the_dashboard_and_the_pipeline_output(
     assert "<title>Weekly insights — 2026-W04 · whoop</title>" in page
     assert '<p class="banner">Synthetic sample.</p>' in page
     assert '<a href="../">← Dashboard</a>' in page
-    assert "Not medical advice." in page
+    assert page.count("Not medical advice.") == 1  # the report's own, not repeated
 
 
 def test_index_lists_reports_newest_first_with_the_illness_signal(

@@ -137,7 +137,7 @@ th.num,td.num{text-align:right}
 """.strip()
 
 
-def _page(title: str, body: str, *, banner: str | None, home: str) -> str:
+def _page(title: str, body: str, *, banner: str | None, home: str, disclaimer: bool = True) -> str:
     banner_html = f'<p class="banner">{html.escape(banner)}</p>\n' if banner else ""
     return (
         "<!doctype html>\n"
@@ -145,7 +145,8 @@ def _page(title: str, body: str, *, banner: str | None, home: str) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(title)}</title>\n<style>\n{_STYLE}\n</style>\n</head>\n<body>\n"
         f'<main>\n<nav><a href="{home}">← Dashboard</a></nav>\n{banner_html}{body}'
-        f'<p class="muted"><small>{html.escape(DISCLAIMER)}</small></p>\n</main>\n'
+        + (f'<p class="muted"><small>{html.escape(DISCLAIMER)}</small></p>\n' if disclaimer else "")
+        + "</main>\n"
         "</body>\n</html>\n"
     )
 
@@ -231,7 +232,8 @@ def _report_page(report: Report, markdown: str, *, banner: str | None) -> str:
         f'<a href="{report.stem}.json">JSON</a></p>\n'
     )
     title = f"Weekly insights — {report.week} · {report.source}"
-    return _page(title, links + rendered, banner=banner, home="../")
+    # The report ends with its own disclaimer; do not repeat it in the footer.
+    return _page(title, links + rendered, banner=banner, home="../", disclaimer=False)
 
 
 # --------------------------------------------------------------------------- build
