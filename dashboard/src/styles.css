@@ -113,6 +113,21 @@ h2 {
   margin-bottom: 20px;
 }
 
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+a.file-button {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+a.file-button:hover {
+  background: var(--hover-wash);
+}
+
 .file-button {
   border: 1px solid var(--border);
   background: var(--surface-1);

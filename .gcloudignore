@@ -19,6 +19,8 @@ Dockerfile
 .dockerignore
 compose*.yaml
 .local-run/
+.site-build/
+site/
 dist/
 .config*.json
 .whoop_token.json

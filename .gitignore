@@ -31,3 +31,7 @@ dist/
 !*.tfvars.example
 tfplan
 crash.log
+
+# Demo site build output (tools/build_demo_site.sh)
+.site-build/
+/site/

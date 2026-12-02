@@ -39,3 +39,5 @@ htmlcov/
 *.tfstate
 *.tfstate.*
 *.tfvars
+.site-build/
+site/
