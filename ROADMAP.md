@@ -11,4 +11,4 @@ WHOOP data exporter (local script + Google Cloud Function) that pulls recovery, 
 - [x] 7. Dashboard: React + Recharts views for recovery, sleep and strain trends, reading sample data
 - [x] 8. Insights: weekly summary job (rolling averages, anomaly flags), optional LLM narrative
 - [x] 9. Docker Compose for one-command local run with sample data
-- [ ] 10. Polish: screenshots, architecture diagram, demo deploy on sample data, v1.0 release
+- [x] 10. Polish: screenshots, architecture diagram, demo deploy on sample data, v1.0 release

@@ -1,6 +1,11 @@
 # health-data-pipeline
 
 [![CI](https://github.com/sidchi/health-data-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/sidchi/health-data-pipeline/actions/workflows/ci.yml)
+[![Demo site](https://github.com/sidchi/health-data-pipeline/actions/workflows/pages.yml/badge.svg)](https://sidchi.github.io/health-data-pipeline/)
+[![Release](https://img.shields.io/github/v/release/sidchi/health-data-pipeline)](CHANGELOG.md)
+
+**[Live demo](https://sidchi.github.io/health-data-pipeline/)** (synthetic sample data) ·
+[Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 Exports [WHOOP](https://developer.whoop.com/) recovery, sleep, strain and workout data
 and writes one JSON document per day (raw records + a per-day summary) to Google Drive.
@@ -11,7 +16,29 @@ It runs two ways from the same code:
 | `whoop.py` | your laptop | browser OAuth on first run, tokens cached locally | local JSON file + optional Drive upload |
 | `main.py` (`trigger_upload`) | Google Cloud Function, triggered by Cloud Scheduler | refresh token in Secret Manager, service account for Drive | Drive (Shared Drive) |
 
-See [ROADMAP.md](ROADMAP.md) for where this is heading (multi-source schema, DuckDB, dashboards, weekly insights).
+Around that exporter sits a multi-source pipeline: WHOOP, Apple Health and Oura exports are
+normalised into one schema, kept in DuckDB with idempotent incremental loads, summarised into
+weekly reports with anomaly and illness flags, and charted by a React dashboard.
+
+| Dashboard | Weekly insights report |
+| --- | --- |
+| [![Dashboard, light mode](docs/screenshots/dashboard-light.png)](https://sidchi.github.io/health-data-pipeline/) | [![The synthetic sample's illness week](docs/screenshots/insights-report.png)](https://sidchi.github.io/health-data-pipeline/insights/insights-2026-W04-whoop.html) |
+| [Dark mode](docs/screenshots/dashboard-dark.png) · [phone](docs/screenshots/dashboard-mobile.png) | Three days flagged as a possible illness signal |
+
+```mermaid
+flowchart LR
+    W["WHOOP API"] --> X["whoop_exporter<br/>CLI or Cloud Function"]
+    X --> E[("daily export JSON<br/>(Drive / local)")]
+    A["Apple Health / Oura exports"] --> C
+    E --> C["health_pipeline<br/>connectors → unified schema"]
+    C --> D[("DuckDB")]
+    D --> V["daily view"] --> UI["React dashboard"]
+    D --> I["weekly insights"] --> UI
+```
+
+[docs/architecture.md](docs/architecture.md) has the full picture: the token-rotation sequence in
+the Cloud Function, how a pipeline run stays idempotent, where each piece runs, and the design
+trade-offs.
 
 > **Privacy:** this repository contains code and synthetic test fixtures only. Exports,
 > tokens and credentials are git-ignored and must never be committed.
@@ -87,7 +114,32 @@ Design choices worth knowing:
   committed one, the illness-week report equals `sample_data/insights/`, the store returns 404,
   and a second pipeline run is a no-op.
 
-## Architecture
+## Demo site
+
+The [live demo](https://sidchi.github.io/health-data-pipeline/) is the Compose stack's output as
+a static site, rebuilt from the committed synthetic sample on every push to `main`
+([`pages.yml`](.github/workflows/pages.yml)). One script builds it locally too:
+
+```bash
+pip install -r requirements-pipeline.txt     # plus Node 22 for the dashboard
+tools/build_demo_site.sh                      # -> site/ (git-ignored)
+python -m http.server -d site 8000            # http://localhost:8000
+```
+
+[`tools/build_site.py`](tools/build_site.py) assembles the dashboard build and a pipeline run.
+It copies only an allowlist from the pipeline (`data/daily.json`, `insights-*.json|md`), so the
+DuckDB store cannot be published even by accident, and it renders the reports to HTML with an
+index, since a static host has no nginx autoindex. Pull requests build and check the site; only
+`main` deploys.
+
+Screenshots in `docs/screenshots/` are captured from that build with headless Chromium:
+
+```bash
+pip install playwright && playwright install chromium
+python -m tools.screenshots
+```
+
+## Exporter architecture
 
 ```
             ┌────────────── whoop_exporter ───────────────┐
@@ -372,6 +424,9 @@ Design choices worth knowing:
   charts instead of a dual-axis plot. Every chart has a legend that does not rely on color alone
   and a collapsible data table; colors are CSS variables with a dark-mode set.
 
+The header links to the weekly insight reports at `insights/` (served by nginx in Compose and by
+the demo site); set `VITE_INSIGHTS_URL` to point elsewhere, or to `""` to hide the link.
+
 The data layer (`src/data.ts`) is plain TypeScript with no React in it, and is where most of the
 tests live. `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` run in CI.
 
@@ -439,7 +494,25 @@ pytest --cov=whoop_exporter --cov=health_pipeline --cov=main
 
 No network access or credentials are needed. CI runs lint and tests on Python 3.11 and 3.12,
 `terraform validate`, the dashboard's lint, type-check, tests and build (Node 22), and builds and
-smoke-tests the Docker Compose stack.
+smoke-tests the Docker Compose stack. The demo-site workflow builds and checks the site on every
+pull request.
+
+### Releasing
+
+Versions follow SemVer and live in `pyproject.toml`, `whoop_exporter.__version__` and the
+dashboard's `package.json`/`package-lock.json`. To release, bump all of them, move the
+`Unreleased` notes in [CHANGELOG.md](CHANGELOG.md) under a dated `## [X.Y.Z] - YYYY-MM-DD`
+heading, merge, then tag `main`:
+
+```bash
+python -m tools.release check v1.0.0          # what the workflow checks first
+git tag -a v1.0.0 -m "v1.0.0" && git push origin v1.0.0
+```
+
+[`release.yml`](.github/workflows/release.yml) refuses a tag that disagrees with any declared
+version or has no dated changelog entry, reruns lint and tests, and publishes a GitHub release
+with the changelog section as notes, the Cloud Function source zip, the demo site as a tarball
+and `SHA256SUMS`.
 
 Two layers of test doubles:
 
