@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/). A release is cut by pushing a `vX.Y.Z` tag;
+`tools/release.py` refuses the tag unless it matches the versions below.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-02
+
+First complete release: a WHOOP exporter that grew into a multi-source pipeline with storage,
+infrastructure as code, a dashboard, weekly insights and a public demo, all on synthetic data.
+
+### Added
+
+- **Demo site and polish** (#10): a static demo site built from the synthetic sample and deployed
+  to GitHub Pages on every push to `main` (`tools/build_demo_site.sh`, `tools/build_site.py`);
+  HTML pages and an index for the weekly reports; a "Weekly insights" link in the dashboard;
+  README screenshots (`tools/screenshots.py`); an architecture document with Mermaid diagrams;
+  this changelog and a tag-driven release workflow.
+- **Docker Compose** (#9): `docker compose up` runs sample → DuckDB → daily view → weekly
+  insights and serves the dashboard on nginx; locked-down containers and an end-to-end smoke test
+  in CI.
+- **Weekly insights** (#8): robust median/MAD baselines, adverse-direction anomaly flags, a
+  two-marker illness signal, and an optional LLM narrative with a grounding check.
+- **Dashboard** (#7): React + Recharts views for recovery, HRV, resting heart rate, sleep stages
+  and strain, with accessible legends and data tables.
+- **Terraform** (#6): Cloud Function, Cloud Scheduler, Secret Manager and keyless GitHub Actions
+  deploys through Workload Identity Federation; deterministic function packaging.
+- **DuckDB storage** (#5): incremental, idempotent, transactional loads with numbered migrations
+  and a `load_runs` audit table.
+- **Unified schema** (#4): WHOOP, Apple Health and Oura connectors normalised into one model.
+- **Synthetic data generator** (#3): a seeded physiological model with ground-truth illness
+  episodes.
+- **Fixture-backed tests** (#2): a fake WHOOP API with pagination and refresh-token rotation.
+- **Hardening** (#1): configuration via environment, the shared `whoop_exporter` package, ruff,
+  pytest and CI.
+
+### Fixed
+
+- Nap aggregation in the daily summary (#2).
+- Workout order in the daily view now matches whether records come from a file or the store
+  (#9).
+
+[Unreleased]: https://github.com/sidchi/health-data-pipeline/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/sidchi/health-data-pipeline/releases/tag/v1.0.0

@@ -1,7 +1,7 @@
 {
   "name": "health-dashboard",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Recovery, sleep and strain trends from the unified health-data-pipeline daily view (synthetic sample data).",
   "type": "module",
   "license": "MIT",

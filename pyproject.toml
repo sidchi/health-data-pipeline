@@ -1,7 +1,7 @@
 [project]
 name = "health-data-pipeline"
-version = "0.2.0"
-description = "WHOOP data exporter: local CLI and Google Cloud Function writing daily summaries to Google Drive."
+version = "1.0.0"
+description = "Multi-source wearable data pipeline: WHOOP exporter (CLI + Cloud Function), unified schema, DuckDB store, weekly insights and a React dashboard."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
