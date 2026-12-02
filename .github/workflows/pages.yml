@@ -1,0 +1,65 @@
+name: Demo site
+
+# Builds the public demo from the committed synthetic sample (the same steps as
+# `docker compose up`, via tools/build_demo_site.sh) and deploys it to GitHub
+# Pages on every push to main. Pull requests build it too, so a change that
+# breaks the demo fails before it merges; only main deploys.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-pipeline.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: pip install -r requirements-pipeline.txt
+      - run: tools/build_demo_site.sh site
+      - name: Check the site
+        run: |
+          test -f site/index.html
+          test -f site/data/daily.json
+          test -f site/insights/index.html
+          # The served daily view is the committed sample's (equal as JSON: the
+          # DuckDB round trip writes 69 as 69.0, as tools/compose_smoke.py notes).
+          python -c "import json,sys; a,b=(json.load(open(f)) for f in sys.argv[1:]); sys.exit(a!=b)" \
+            site/data/daily.json dashboard/public/data/daily.json
+          # Nothing from the store is ever published.
+          if find site -name '*.duckdb*' | grep -q .; then echo "store leaked into site"; exit 1; fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
