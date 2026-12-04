@@ -7,6 +7,14 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Data-quality checks** (Phase 2, item 1): `health_pipeline.quality` reports implausible values,
+  inverted heart-rate fields, overlapping sleeps, inconsistent sleep stages, odd workout
+  durations, coverage gaps and (with `--as-of`) stale or future-dated sources;
+  `python -m health_pipeline.quality` gates on them (exit 1); `python -m health_pipeline.run`
+  publishes `public/data/quality.json`.
+
 ## [1.0.0] - 2026-12-02
 
 First complete release: a WHOOP exporter that grew into a multi-source pipeline with storage,
