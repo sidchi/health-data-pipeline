@@ -11,7 +11,15 @@ import pytest
 pytest.importorskip("duckdb")
 
 from health_pipeline.files import atomic_write_text
-from health_pipeline.run import DAILY_PATH, DB_NAME, DEFAULT_SAMPLE, INSIGHTS_DIR, main, run
+from health_pipeline.run import (
+    DAILY_PATH,
+    DB_NAME,
+    DEFAULT_SAMPLE,
+    INSIGHTS_DIR,
+    QUALITY_PATH,
+    main,
+    run,
+)
 from health_pipeline.schema import Source
 from health_pipeline.store import HealthStore
 
@@ -158,3 +166,29 @@ def test_atomic_write_keeps_the_old_file_on_failure(
         atomic_write_text(target, "new\n")
     assert target.read_text() == "old\n"
     assert [p.name for p in tmp_path.iterdir()] == ["daily.json"]
+
+
+def test_run_publishes_the_quality_report(tmp_path: Path) -> None:
+    result = run(tmp_path, [(Source.WHOOP, DEFAULT_SAMPLE)])
+    published = json.loads((tmp_path / QUALITY_PATH).read_text(encoding="utf-8"))
+    assert published == result.quality.to_dict()
+    assert published["ok"] is True
+    assert published["sources"]["whoop"]["days_with_data"] == 28
+    assert "data quality: 0 errors, 0 warnings" in result.summary()
+
+
+def test_run_reports_but_does_not_fail_on_issues(tmp_path: Path) -> None:
+    """A bad night must not stop the dashboard from updating."""
+    oura = FIXTURES / "oura" / "oura_export.json"
+    data = json.loads(oura.read_text(encoding="utf-8"))
+    for item in data["sleep"]["data"]:
+        if "lowest_heart_rate" in item:
+            item["lowest_heart_rate"] = 118  # a fever, or a loose ring
+    messy = tmp_path / "oura.json"
+    messy.write_text(json.dumps(data), encoding="utf-8")
+
+    result = run(tmp_path / "out", [(Source.OURA, messy)])
+    published = json.loads((tmp_path / "out" / QUALITY_PATH).read_text(encoding="utf-8"))
+    assert result.days > 0
+    assert published["ok"] is True  # warnings only
+    assert published["counts"]["by_check"]["implausible_value"] >= 1
