@@ -76,7 +76,7 @@ The same job runs without Docker:
 ```bash
 pip install -r requirements-pipeline.txt
 python -m health_pipeline.run --data-dir .local-run/       # git-ignored
-# .local-run/public/ now holds data/daily.json and insights/
+# .local-run/public/ now holds data/daily.json, data/quality.json and insights/
 ```
 
 **Your own exports.** [`compose.own-data.yaml`](compose.own-data.yaml) mounts `./exports`
@@ -483,6 +483,50 @@ by `--llm-model` or `INSIGHTS_LLM_MODEL`. The LLM path is guarded:
 
 Tests use a fake client and an injected HTTP `post`, so they never touch the network. These
 reports summarise trends against your own baseline. They are not medical advice.
+
+## Data quality
+
+The schema rejects records that are *impossible* (a sleep that ends before it starts, SpO2 above
+100 %). `health_pipeline.quality` looks for data that is *possible but suspicious*, or valid
+record by record but wrong as a set, and reports it rather than dropping it:
+
+| Check | Severity | Catches |
+|---|---|---|
+| `implausible_value` | warning | values outside wide bands (resting HR 30–110, RMSSD 5–250 ms, SpO2 ≥ 85 %, ...): unit mix-ups such as a 0–1 fraction stored as a percentage, or kJ converted twice |
+| `heart_rate_order` | error | an average heart rate above the maximum (swapped or mis-mapped fields) |
+| `sleep_overlap` | error | two sleeps from one source that overlap by more than 5 min: the same night imported twice under new ids, which double-counts it |
+| `sleep_duration` | warning | nights under 2 h or over 14 h in bed, naps over 4 h |
+| `sleep_stages` | warning | light + deep + REM that disagree with time asleep, or stages that exceed time in bed |
+| `workout_duration` | warning | zero-length workouts and ones left running for over 12 h |
+| `coverage_gap` | warning | runs of days with no data from a source, one line per gap |
+| `stale_source`, `future_record` | error | with `--as-of`: a source with no data for more than N days, records dated after tomorrow |
+
+```bash
+python -m health_pipeline.quality --whoop sample_data/whoop_sample_export.json   # Markdown report
+
+# As a gate in a scheduled job: exit 1 on errors, including a feed that went quiet.
+python -m health_pipeline.quality --duckdb health.duckdb --as-of today --max-staleness-days 2 \
+    --format json -o quality.json
+```
+
+Exit codes are 0 (passed), 1 (failed; `--fail-on error|warning|never`, default `error`) and 2
+(unreadable input). `python -m health_pipeline.run` also writes the report to
+`public/data/quality.json` on every run and logs each issue, but never fails because of one: a
+strange night should not stop the dashboard from updating. Gate with the CLI instead.
+
+Design choices:
+
+* **Report, don't drop.** A resting HR of 118 might be a loose strap or a fever. Silently
+  discarding it would hide exactly the day the insights job exists to flag, so the record stays
+  and the report says why it looks odd.
+* **Errors mean "the aggregates are wrong", not "the body is unusual".** Only problems that
+  corrupt totals or mean the feed is broken are errors. Unusual physiology is at most a warning.
+* **Deterministic.** The checks never read the clock; freshness is checked only against an
+  explicit `--as-of`. The same store always gives a byte-identical `quality.json`, so re-runs
+  stay no-ops.
+* **No false positives on realistic data.** The committed synthetic sample and the Oura and Apple
+  Health fixtures produce an empty report, and a test pins that. Thresholds live in
+  `QualityOptions` and the `PLAUSIBLE_RANGES` table.
 
 ## Development
 

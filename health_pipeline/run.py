@@ -14,14 +14,18 @@ instead. Each run:
    idempotent: an identical file is skipped, a changed one is upserted);
 2. reads the **whole store** back and writes the unified daily view to
    ``<data-dir>/public/data/daily.json``, the file the dashboard charts;
-3. runs the weekly insights job over the store and writes
+3. runs the data-quality checks over the store (:mod:`health_pipeline.quality`)
+   and writes ``<data-dir>/public/data/quality.json``. Issues are logged, never
+   fatal: the dashboard should still update when one night looks odd. Gate on
+   them with ``python -m health_pipeline.quality --duckdb ...`` instead;
+4. runs the weekly insights job over the store and writes
    ``<data-dir>/public/insights/insights-<week>-<source>.{json,md}``.
 
 ``public/`` mirrors what a web server should expose (the same ``data/daily.json``
 path the dashboard fetches); the store itself stays outside it.
 
 The store, not the files given on this run, is the source of truth for steps 2
-and 3, so loading a second export later adds to the dashboard instead of
+to 4, so loading a second export later adds to the dashboard instead of
 replacing it. Every output file is replaced atomically, so the dashboard can
 keep serving while the job re-runs. With the default template narrative the
 outputs depend only on the stored records: running it twice changes nothing.
@@ -40,6 +44,7 @@ from pathlib import Path
 from .connectors import ConnectorError
 from .files import atomic_write_text
 from .insights import InsightOptions, TemplateNarrator, weekly_summaries, write_reports
+from .quality import QualityReport, check_dataset
 from .schema import HealthDataset, Source
 
 log = logging.getLogger("health_pipeline.run")
@@ -51,6 +56,7 @@ DB_NAME = "health.duckdb"
 #: the DuckDB file next to it is not.
 PUBLIC_DIR = Path("public")
 DAILY_PATH = PUBLIC_DIR / "data" / "daily.json"
+QUALITY_PATH = PUBLIC_DIR / "data" / "quality.json"
 INSIGHTS_DIR = PUBLIC_DIR / "insights"
 
 _FLAGS = {Source.WHOOP: "--whoop", Source.APPLE_HEALTH: "--apple-health", Source.OURA: "--oura"}
@@ -64,19 +70,26 @@ class RunResult:
     days: int
     sources: dict[str, tuple[str, str]]  # source -> (first day, last day)
     daily_path: Path
+    quality: QualityReport
     reports: list[Path] = field(default_factory=list)
 
     def summary(self) -> str:
         spans = ", ".join(f"{s} {a}..{b}" for s, (a, b) in sorted(self.sources.items()))
         return (
             f"{self.days} days ({spans or 'no data'}) -> {self.daily_path}; "
-            f"{len(self.reports) // 2} weekly insight reports"
+            f"{len(self.reports) // 2} weekly insight reports; "
+            f"data quality: {self.quality.summary()}"
         )
 
 
 def daily_json(dataset: HealthDataset) -> str:
     """The unified ``--daily`` view, serialised exactly like ``python -m health_pipeline``."""
     return json.dumps(dataset.daily(), indent=2, sort_keys=True) + "\n"
+
+
+def quality_json(report: QualityReport) -> str:
+    """The quality report as published next to ``daily.json`` (stable key order)."""
+    return json.dumps(report.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
 def run(
@@ -104,6 +117,11 @@ def run(
         for source in daily[day]:
             sources.setdefault(source, []).append(day)
 
+    quality = check_dataset(dataset)
+    atomic_write_text(data_dir / QUALITY_PATH, quality_json(quality))
+    for issue in quality.issues:
+        log.warning("quality %s %s: %s", issue.severity.value, issue.check, issue.message)
+
     summaries = weekly_summaries(dataset, InsightOptions())
     if narrative:
         narrator = TemplateNarrator()
@@ -115,6 +133,7 @@ def run(
         days=len(daily),
         sources={s: (days[0], days[-1]) for s, days in sources.items()},
         daily_path=daily_path,
+        quality=quality,
         reports=reports,
     )
 

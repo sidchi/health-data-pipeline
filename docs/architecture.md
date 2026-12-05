@@ -36,11 +36,13 @@ flowchart LR
         schema["unified schema<br/>sleep, recovery, activity, workouts"]
         store[("DuckDB<br/>idempotent upserts, load_runs")]
         insights["insights<br/>median/MAD baselines, flags"]
+        quality["quality checks<br/>plausibility, overlaps, gaps, freshness"]
     end
 
     subgraph serve["Serve"]
         daily["public/data/daily.json"]
         reports["public/insights/*.json, *.md"]
+        qreport["public/data/quality.json"]
         dash["React + Recharts dashboard"]
     end
 
@@ -57,6 +59,7 @@ flowchart LR
     conn --> schema --> store
     store --> daily --> dash
     store --> insights --> reports
+    store --> quality --> qreport
     dash -. link .-> reports
 ```
 
@@ -104,8 +107,10 @@ flowchart TD
     E --> F
     F --> G["daily view → public/data/daily.json"]
     F --> H["weekly summaries → public/insights/"]
+    F --> Q["quality checks → public/data/quality.json<br/>(logged, never fatal)"]
     G --> I["atomic replace (temp file + os.replace)"]
     H --> I
+    Q --> I
 ```
 
 Reading the whole store back, rather than this run's files, is what makes runs incremental: a
