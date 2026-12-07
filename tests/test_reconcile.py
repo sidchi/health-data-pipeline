@@ -370,8 +370,10 @@ def test_cli_writes_json_with_preferences(tmp_path: Path) -> None:
     assert data["days"]["2026-01-06"]["provenance"]["steps"] == "oura"
 
 
-def test_cli_can_gate_on_disagreements() -> None:
-    assert reconcile_main([*_inputs(), "--fail-on-disagreement", "-o", "/dev/null"]) == 1
+def test_cli_can_gate_on_disagreements(tmp_path: Path) -> None:
+    out = tmp_path / "report.md"
+    assert reconcile_main([*_inputs(), "--fail-on-disagreement", "-o", str(out)]) == 1
+    assert "## Disagreements" in out.read_text(encoding="utf-8")
     assert reconcile_main(["--whoop", str(SAMPLE_EXPORT_PATH), "--fail-on-disagreement"]) == 0
 
 
