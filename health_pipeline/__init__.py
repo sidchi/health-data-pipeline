@@ -7,6 +7,9 @@ stays in :mod:`whoop_exporter`; this package only reads exports.
 :mod:`health_pipeline.store` (optional, needs ``duckdb``) persists the unified
 records with incremental, idempotent loads. :mod:`health_pipeline.insights`
 builds weekly summaries with robust baselines, anomaly flags and a narrative.
+:mod:`health_pipeline.quality` reports suspicious data and
+:mod:`health_pipeline.reconcile` picks one best value per metric per day across
+sources, with provenance and cross-source disagreement flags.
 
 Run ``python -m health_pipeline --help`` for the command-line interface.
 """

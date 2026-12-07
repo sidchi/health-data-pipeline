@@ -14,6 +14,17 @@ All notable changes to this project. The format follows
   durations, coverage gaps and (with `--as-of`) stale or future-dated sources;
   `python -m health_pipeline.quality` gates on them (exit 1); `python -m health_pipeline.run`
   publishes `public/data/quality.json`.
+- **Cross-source reconciliation** (Phase 2, item 2): `health_pipeline.reconcile` builds a
+  best-available daily view that picks each metric from a configurable source priority (global,
+  per metric or per group) with per-field provenance, keeps hypnogram fields from one source,
+  excludes vendor-scale scores, and flags days where comparable metrics disagree beyond a
+  tolerance; `python -m health_pipeline.reconcile` (Markdown or JSON, `--fail-on-disagreement`);
+  `python -m health_pipeline.run` publishes `public/data/reconciled.json`.
+
+### Changed
+
+- The `quality` and `reconcile` CLIs share their input flags and loading through
+  `health_pipeline.inputs`.
 
 ## [1.0.0] - 2026-12-02
 

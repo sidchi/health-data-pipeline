@@ -76,7 +76,7 @@ The same job runs without Docker:
 ```bash
 pip install -r requirements-pipeline.txt
 python -m health_pipeline.run --data-dir .local-run/       # git-ignored
-# .local-run/public/ now holds data/daily.json, data/quality.json and insights/
+# .local-run/public/ now holds data/daily.json, data/quality.json, data/reconciled.json and insights/
 ```
 
 **Your own exports.** [`compose.own-data.yaml`](compose.own-data.yaml) mounts `./exports`
@@ -527,6 +527,53 @@ Design choices:
 * **No false positives on realistic data.** The committed synthetic sample and the Oura and Apple
   Health fixtures produce an empty report, and a test pins that. Thresholds live in
   `QualityOptions` and the `PLAUSIBLE_RANGES` table.
+
+## Cross-source reconciliation
+
+`HealthDataset.daily()` keeps sources side by side, so a night tracked by a WHOOP strap and an
+Oura ring has two resting heart rates and two sleep durations. `health_pipeline.reconcile` turns
+that into one **best available** value per metric per day, records which source supplied each
+one, and flags the days where the devices disagree by more than their normal measurement noise:
+
+```bash
+python -m health_pipeline.reconcile \
+    --whoop sample_data/whoop_sample_export.json \
+    --oura tests/fixtures/oura/oura_export.json \
+    --apple-health tests/fixtures/apple_health/export.xml
+# 28 days, 3 with several sources, 5 disagreements on 2 days.
+# | 2026-01-06 | `steps` | apple_health 9,500 steps, oura 4,300 steps | apple_health | ...
+
+# Trust the ring for sleep and the watch for steps; JSON for a chart; exit 1 on any disagreement.
+python -m health_pipeline.reconcile --duckdb health.duckdb \
+    --priority whoop,oura,apple_health --prefer sleep=oura --prefer steps=apple_health \
+    --format json -o reconciled.json --fail-on-disagreement
+```
+
+Each day in the JSON has `values` (flat, ready to chart), `provenance` (metric → source) and
+`flags` (metrics whose sources disagree); `disagreements` lists every reported value, the source
+that was used, the spread and the allowed tolerance. `python -m health_pipeline.run` publishes it
+as `public/data/reconciled.json` and logs disagreements without failing.
+
+Design choices:
+
+* **Pick, never blend.** Every value is one a device actually reported. An average of WHOOP and
+  Oura is a number neither measured, and it hides which device was off the wrist.
+* **Hypnogram fields travel together.** Time in bed, time asleep, the stages and efficiency form
+  the `sleep` group: the first source (by priority) with the night supplies all of them, and a
+  stage that source lacks stays empty rather than being borrowed from another device, so the
+  stages still add up. Naps form a second group.
+* **Three kinds of metric.** *Comparable* ones (resting HR, RMSSD, SpO2, sleep duration and
+  efficiency, respiratory rate, steps, total energy, max HR) are picked and cross-checked
+  against a tolerance of `max(absolute, relative × value)`, e.g. 5 bpm, or 1 000 steps / 15 %.
+  *Source-specific* ones (stage minutes, active energy, skin temperature) are picked but never
+  compared, because vendor algorithms differ by design. *Vendor scores* (WHOOP recovery and
+  strain, Oura readiness and activity) are left out: a "best" readiness series would silently
+  switch scale whenever the preferred device was missing. They stay in the per-source view.
+* **Priorities are configurable without dropping data.** A global order plus per-metric or
+  per-group overrides (`steps` prefers Apple Health, then Oura, by default); any source an order
+  leaves out is tried afterwards, so an incomplete list never loses a value.
+* **Deterministic.** Like the quality checks, the output is a pure function of the store and the
+  options, so re-runs are byte-identical.
 
 ## Development
 
