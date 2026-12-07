@@ -37,12 +37,14 @@ flowchart LR
         store[("DuckDB<br/>idempotent upserts, load_runs")]
         insights["insights<br/>median/MAD baselines, flags"]
         quality["quality checks<br/>plausibility, overlaps, gaps, freshness"]
+        reconcile["reconciliation<br/>best value per metric, provenance, disagreements"]
     end
 
     subgraph serve["Serve"]
         daily["public/data/daily.json"]
         reports["public/insights/*.json, *.md"]
         qreport["public/data/quality.json"]
+        rreport["public/data/reconciled.json"]
         dash["React + Recharts dashboard"]
     end
 
@@ -60,6 +62,7 @@ flowchart LR
     store --> daily --> dash
     store --> insights --> reports
     store --> quality --> qreport
+    store --> reconcile --> rreport
     dash -. link .-> reports
 ```
 
@@ -94,7 +97,7 @@ sequenceDiagram
 
 ## The local pipeline run
 
-`python -m health_pipeline.run` (and so `docker compose up` and the demo build) does three
+`python -m health_pipeline.run` (and so `docker compose up` and the demo build) runs these
 steps, each safe to repeat:
 
 ```mermaid
@@ -108,9 +111,11 @@ flowchart TD
     F --> G["daily view → public/data/daily.json"]
     F --> H["weekly summaries → public/insights/"]
     F --> Q["quality checks → public/data/quality.json<br/>(logged, never fatal)"]
+    F --> R["reconciliation → public/data/reconciled.json<br/>(disagreements logged, never fatal)"]
     G --> I["atomic replace (temp file + os.replace)"]
     H --> I
     Q --> I
+    R --> I
 ```
 
 Reading the whole store back, rather than this run's files, is what makes runs incremental: a
