@@ -10,7 +10,14 @@ distance is metres and percentages are 0-100 (never 0-1).
 
 **Time.** Every instant is a timezone-aware :class:`~datetime.datetime` that
 keeps the wearer's *local* UTC offset, so the local calendar day can always be
-recovered without a separate timezone column.
+recovered without a separate timezone column. Records normalise their instants
+to a *fixed* offset (:func:`as_fixed_offset`): a ``zoneinfo`` zone is resolved
+to the offset in effect at that instant. Python compares and subtracts two
+datetimes that share a ``tzinfo`` object by wall clock, ignoring the offset, so
+a night that spans a DST change would otherwise get the wrong duration (or be
+rejected as ending before it started). The start and end of one record may
+carry different offsets — travel, or a sleep across a DST change — and all
+arithmetic on them is on instants. ``docs/time.md`` has the full rules.
 
 **Which day does a record belong to?** Sleep and the recovery measured during
 it belong to the local date the wearer *woke up* (the night of Sunday into
@@ -30,7 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
@@ -88,8 +95,35 @@ def _require_non_negative(obj: Any, *names: str) -> None:
             raise SchemaError(f"{name} must be >= 0, got {value!r}")
 
 
+def as_fixed_offset(value: datetime) -> datetime:
+    """The same instant, with the UTC offset in effect at it frozen into a fixed tzinfo.
+
+    Wall-clock fields are unchanged; ``fold`` is resolved into the offset and reset.
+    Values that already carry a :class:`datetime.timezone` are returned as they are.
+    """
+    offset = value.utcoffset()
+    if offset is None:
+        raise SchemaError(f"expected a timezone-aware datetime, got {value!r}")
+    if isinstance(value.tzinfo, timezone):
+        return value
+    return value.replace(tzinfo=timezone(offset), fold=0)
+
+
+def _normalise_instants(obj: Any, *names: str) -> None:
+    for name in names:
+        value = getattr(obj, name)
+        _require_aware(name, value)
+        # Frozen dataclass: assignment in __post_init__ has to bypass __setattr__.
+        object.__setattr__(obj, name, as_fixed_offset(value))
+
+
 def wake_day(end: datetime) -> date:
-    """The local calendar date a sleep (and its recovery) is attributed to."""
+    """The local calendar date a sleep (and its recovery) is attributed to.
+
+    That is the date on the wearer's clock when they woke, using the UTC offset
+    carried by ``end``. The offset at the *start* does not matter, so a red-eye
+    flight or a DST change during the night cannot move the night to another day.
+    """
     return end.date()
 
 
@@ -114,8 +148,7 @@ class SleepSession:
     respiratory_rate_bpm: float | None = None
 
     def __post_init__(self) -> None:
-        _require_aware("start", self.start)
-        _require_aware("end", self.end)
+        _normalise_instants(self, "start", "end")
         if self.end <= self.start:
             raise SchemaError(f"sleep {self.source_id}: end {self.end} is not after {self.start}")
         _require_non_negative(
@@ -194,8 +227,7 @@ class Workout:
     strain: float | None = None
 
     def __post_init__(self) -> None:
-        _require_aware("start", self.start)
-        _require_aware("end", self.end)
+        _normalise_instants(self, "start", "end")
         if self.end < self.start:
             raise SchemaError(f"workout {self.source_id}: end {self.end} is before {self.start}")
         _require_non_negative(self, "energy_kj", "distance_m")
@@ -203,10 +235,12 @@ class Workout:
 
     @property
     def day(self) -> date:
+        """The local date the workout started on (its start's own offset)."""
         return self.start.date()
 
     @property
     def duration_s(self) -> int:
+        """Elapsed seconds between the two instants, whatever their offsets."""
         return int((self.end - self.start).total_seconds())
 
 

@@ -21,6 +21,12 @@ numbers per field, so the data has the structure real wearable data has:
 * **Illness.** Rare multi-day episodes lower HRV and raise resting heart rate,
   skin temperature and respiratory rate. Their dates are returned as ground
   truth (``SampleDataset.illness_days``) so anomaly detection can be evaluated.
+* **Time zones.** By default the athlete lives at a fixed UTC offset. Give
+  :attr:`Athlete.timezone_name` (an IANA zone such as ``Europe/London``) and
+  the routine follows the local clock through DST changes: wake-ups stay near
+  06:15 local, each record's ``timezone_offset`` is the offset in effect then,
+  and durations are always real elapsed time (all arithmetic is done on UTC
+  instants, never on wall-clock times).
 * **Score states.** A configurable share of nights is ``UNSCORABLE`` and the
   final cycle is still open (``end: null``, ``PENDING_SCORE``), as in a live
   export.
@@ -42,9 +48,10 @@ import sys
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .client import whoop_timestamp
 from .summary import build_daily_summary
@@ -132,13 +139,29 @@ class Athlete:
     sleep_need_hours: float = 7.6
     wake_time_local: float = 6.25  # 06:15
     timezone_offset: str = "+05:30"
+    #: IANA zone (e.g. ``"America/New_York"``). When set it replaces
+    #: :attr:`timezone_offset`, and offsets follow the zone's DST rules.
+    timezone_name: str | None = None
     plan: dict[int, tuple[Session, ...]] = field(default_factory=lambda: dict(DEFAULT_PLAN))
 
+    def __post_init__(self) -> None:
+        if self.timezone_name is not None:
+            try:
+                ZoneInfo(self.timezone_name)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError(f"unknown IANA time zone {self.timezone_name!r}") from exc
+
     @property
-    def tz(self) -> timezone:
+    def tz(self) -> tzinfo:
+        if self.timezone_name is not None:
+            return ZoneInfo(self.timezone_name)
         sign = -1 if self.timezone_offset.startswith("-") else 1
         hours, minutes = self.timezone_offset.lstrip("+-").split(":")
         return timezone(sign * timedelta(hours=int(hours), minutes=int(minutes)))
+
+    def offset_at(self, instant: datetime) -> str:
+        """The ``timezone_offset`` WHOOP would report at ``instant`` (``"+05:30"``)."""
+        return format_offset(instant.astimezone(self.tz).utcoffset() or timedelta(0))
 
 
 @dataclass(frozen=True)
@@ -194,8 +217,11 @@ class SampleDataset:
         cycle_start = {c["id"]: c["start"] for c in self.cycles}
         # The client attaches ``cycle_start`` to each recovery it fetches.
         recovery = [{**r, "cycle_start": cycle_start[r["cycle_id"]]} for r in self.recovery]
-        period_start = datetime.combine(self.start, datetime.min.time(), self.athlete.tz)
-        period_end = period_start + timedelta(days=self.days)
+        tz = self.athlete.tz
+        period_start = datetime.combine(self.start, time(), tz)
+        # Local midnight ``days`` later; a DST change in between makes the
+        # period an hour shorter or longer, as it really is.
+        period_end = datetime.combine(self.start + timedelta(days=self.days), time(), tz)
         return {
             "export_date": period_end.astimezone(UTC).isoformat(),
             "period": {
@@ -247,6 +273,14 @@ def _ts(dt: datetime) -> str:
     return whoop_timestamp(dt)
 
 
+def format_offset(offset: timedelta) -> str:
+    """``timedelta(hours=-5)`` → ``"-05:00"``; whole minutes, as WHOOP reports them."""
+    minutes = round(offset.total_seconds() / 60)
+    sign = "-" if minutes < 0 else "+"
+    hours, minutes = divmod(abs(minutes), 60)
+    return f"{sign}{hours:02d}:{minutes:02d}"
+
+
 class _Simulator:
     """Day-by-day state machine. Not part of the public API; use :func:`generate`."""
 
@@ -276,8 +310,15 @@ class _Simulator:
         return self.ids[kind]
 
     def _local(self, day: date, hour: float) -> datetime:
-        midnight = datetime.combine(day, datetime.min.time(), self.tz)
-        return (midnight + timedelta(hours=hour)).replace(microsecond=0)
+        """The UTC instant at which the local clock on ``day`` reads ``hour``.
+
+        Returned in UTC so that every later ``+``/``-`` is elapsed time: adding a
+        timedelta to a zoneinfo datetime moves the wall clock instead, which is
+        an hour off across a DST change. A wall time skipped by a spring-forward
+        resolves with the pre-transition offset (PEP 495, ``fold=0``).
+        """
+        wall = datetime.combine(day, time()) + timedelta(hours=hour)
+        return wall.replace(tzinfo=self.tz).astimezone(UTC).replace(microsecond=0)
 
     def _wake(self, day: date) -> datetime:
         weekend = day.weekday() >= 5
@@ -408,7 +449,8 @@ class _Simulator:
             "updated_at": _ts(wake),
             "start": _ts(start),
             "end": _ts(wake),
-            "timezone_offset": self.a.timezone_offset,
+            # Sleeps report the offset at waking, which is what dates the night.
+            "timezone_offset": self.a.offset_at(wake),
             "nap": False,
             "score_state": "SCORED",
             "score": {
@@ -440,7 +482,7 @@ class _Simulator:
             "updated_at": _ts(end),
             "start": _ts(start),
             "end": _ts(end),
-            "timezone_offset": self.a.timezone_offset,
+            "timezone_offset": self.a.offset_at(end),
             "nap": True,
             "score_state": "SCORED",
             "score": {
@@ -561,7 +603,7 @@ class _Simulator:
             "updated_at": _ts(end),
             "start": _ts(start),
             "end": _ts(end),
-            "timezone_offset": self.a.timezone_offset,
+            "timezone_offset": self.a.offset_at(start),
             "sport_name": session.sport,
             "sport_id": SPORTS[session.sport],
             "score_state": "SCORED",
@@ -617,7 +659,7 @@ class _Simulator:
             "updated_at": _ts(end) if end_ts else _ts(start),
             "start": _ts(start),
             "end": end_ts,
-            "timezone_offset": self.a.timezone_offset,
+            "timezone_offset": self.a.offset_at(start),
             "score_state": score_state,
             "score": score,
         }
@@ -666,6 +708,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--days", type=int, default=90, help="number of days (default: 90)")
     parser.add_argument("--seed", type=int, default=0, help="random seed (default: 0)")
     parser.add_argument(
+        "--timezone",
+        metavar="ZONE",
+        help="IANA time zone of the athlete, e.g. Europe/London; offsets then follow its DST "
+        "rules (default: a fixed +05:30)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         help="write an export document (same shape as the exporter's output) to this file",
@@ -684,6 +732,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.days < 1:
         parser.error("--days must be >= 1")
+    if args.timezone is not None:
+        try:
+            ZoneInfo(args.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            parser.error(f"--timezone: unknown IANA time zone {args.timezone!r}")
     return args
 
 
@@ -693,7 +746,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.out, args.api_dir = SAMPLE_EXPORT_PATH, None
         dataset = default_sample()
     else:
-        dataset = generate(args.start, args.days, seed=args.seed)
+        athlete = Athlete(timezone_name=args.timezone) if args.timezone else None
+        dataset = generate(args.start, args.days, seed=args.seed, athlete=athlete)
     if args.api_dir:
         for path in dataset.write_api_fixtures(args.api_dir):
             print(f"wrote {path}", file=sys.stderr)

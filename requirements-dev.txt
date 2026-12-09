@@ -4,3 +4,6 @@ pytest-cov>=5.0
 ruff>=0.6
 python-hcl2>=8,<9
 pyyaml>=6
+hypothesis>=6.100
+# IANA zone data for zoneinfo where the OS has none (Windows); Linux uses /usr/share/zoneinfo.
+tzdata>=2024.1

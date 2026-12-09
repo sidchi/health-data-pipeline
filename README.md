@@ -287,6 +287,8 @@ higher RHR, skin temperature and respiratory rate) whose dates are returned as g
 python -m whoop_exporter.sample --days 90 --seed 1 --out sample.json   # export document
 python -m whoop_exporter.sample --days 30 --api-dir ./fake-api          # API-shaped files
 python -m whoop_exporter.sample --sample   # regenerate sample_data/whoop_sample_export.json
+python -m whoop_exporter.sample --timezone Europe/London --start 2026-03-22 --days 14 \
+  --out dst.json                             # an IANA zone: offsets follow its DST rules
 ```
 
 * `--out` writes the same document the exporter produces (raw records + `summary`), plus a
@@ -322,9 +324,11 @@ python -m health_pipeline \
 Decisions the schema makes once, for every source:
 
 * **Units and time.** Seconds, kJ, bpm, ms, °C, metres, percent 0–100. Timestamps are
-  timezone-aware and keep the wearer's local offset.
-* **Day attribution.** Sleep and recovery belong to the local date you *woke up*; activity to the
-  local date it happened. (The legacy WHOOP `summary` keeps keying by UTC start date.)
+  timezone-aware and keep the wearer's local offset, frozen to a fixed offset so durations across
+  a DST change are real elapsed time.
+* **Day attribution.** Sleep and recovery belong to the local date you *woke up*, on the clock
+  where you woke; activity to the local date it happened. (The legacy WHOOP `summary` keeps keying
+  by UTC start date.) [docs/time.md](docs/time.md) covers DST, travel and the date line.
 * **No blending.** WHOOP/Oura HRV is RMSSD, Apple Watch HRV is SDNN: different fields
   (`hrv_rmssd_ms`, `hrv_sdnn_ms`). Readiness scores stay per vendor; the daily view puts sources
   side by side rather than averaging them.
@@ -624,6 +628,11 @@ Two layers of test doubles:
   output against the fixtures' shape, its invariants (stages sum to time in bed, contiguous
   cycles, zones sum to workout duration), the relationships it is meant to encode, and runs the
   real client against the fake API serving a generated month.
+* **Time properties** (`tests/test_time_properties.py`, Hypothesis) — instants in every IANA zone
+  and fixed offset, both folds, and spans chosen to straddle real DST changes: wake-day
+  attribution, elapsed durations, and JSON and DuckDB round trips that keep each instant's offset.
+  `tests/test_timezones.py` pins the named cases (US fall-back, UK spring-forward, Lord Howe's
+  30-minute shift, a red-eye, both directions across the date line).
 
 All fixture data is synthetic. Never add a real export, token or Drive folder id to this
 repository.
