@@ -20,6 +20,17 @@ All notable changes to this project. The format follows
   excludes vendor-scale scores, and flags days where comparable metrics disagree beyond a
   tolerance; `python -m health_pipeline.reconcile` (Markdown or JSON, `--fail-on-disagreement`);
   `python -m health_pipeline.run` publishes `public/data/reconciled.json`.
+- **Time zones and DST** (Phase 2, item 3): `docs/time.md` states the day-attribution rules for
+  DST, travel and the date line; Hypothesis property tests (`tests/test_time_properties.py`) and
+  named cases (`tests/test_timezones.py`) cover wake-day attribution, durations and JSON/DuckDB
+  round trips; `python -m whoop_exporter.sample --timezone ZONE` generates data in an IANA zone
+  whose offsets follow its DST rules.
+
+### Fixed
+
+- `SleepSession` and `Workout` freeze their instants to fixed UTC offsets. Given `zoneinfo`
+  datetimes, a night across a DST change used to get a wall-clock duration (an hour off), and a
+  workout in the repeated hour could be rejected as ending before it started.
 
 ### Changed
 
