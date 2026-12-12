@@ -26,8 +26,16 @@ All notable changes to this project. The format follows
   round trips; `python -m whoop_exporter.sample --timezone ZONE` generates data in an IANA zone
   whose offsets follow its DST rules.
 
+- **Resilient WHOOP sync** (Phase 2, item 4): every API call retries 429 (honouring
+  `Retry-After`), 5xx, connection errors and timeouts with capped full-jitter backoff
+  (`whoop_exporter.retry`); `python whoop.py --state [FILE] [--overlap-days N]` fetches from a
+  persisted per-collection high-water mark with an overlap for re-scored records and resumes an
+  interrupted run from its checkpointed steps (`whoop_exporter.sync`).
+
 ### Fixed
 
+- A recovery request that fails with anything other than 404 now fails the run instead of being
+  skipped as "no recovery yet".
 - `SleepSession` and `Workout` freeze their instants to fixed UTC offsets. Given `zoneinfo`
   datetimes, a night across a DST change used to get a wall-clock duration (an hour off), and a
   workout in the repeated hour could be rejected as ending before it started.
