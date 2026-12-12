@@ -12,7 +12,7 @@ import logging
 import secrets
 import sys
 import webbrowser
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ from .client import WhoopClient
 from .config import ConfigError, Settings, load_settings
 from .drive import export_filename, serialize_export, upsert_json
 from .summary import format_summary_line
+from .sync import DEFAULT_OVERLAP, DEFAULT_STATE_FILE, StateError, sync_export
 
 logger = logging.getLogger("whoop_exporter")
 
@@ -176,12 +177,32 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="with --duckdb, fetch only the days since the store's latest WHOOP record "
         "(plus a few days of overlap for re-scored records)",
     )
+    parser.add_argument(
+        "--state",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_STATE_FILE,
+        metavar="FILE",
+        help="fetch incrementally from a persisted high-water mark (default file: "
+        f"{DEFAULT_STATE_FILE}); an interrupted run resumes where it stopped",
+    )
+    parser.add_argument(
+        "--overlap-days",
+        type=int,
+        default=DEFAULT_OVERLAP.days,
+        help="with --state, re-read this many days before the mark so records WHOOP "
+        "re-scored after the fact are picked up (default: %(default)s)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
     if args.incremental and not args.duckdb:
         parser.error("--incremental requires --duckdb")
     if args.incremental and args.days:
         parser.error("--incremental and --days are mutually exclusive")
+    if args.state and (args.incremental or args.days):
+        parser.error("--state cannot be combined with --days or --incremental")
+    if args.overlap_days < 0:
+        parser.error("--overlap-days must be >= 0")
     return args
 
 
@@ -220,12 +241,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[config] {exc}", file=sys.stderr)
         return 2
 
-    days = _days_to_fetch(args, settings)
     out_dir = args.out or settings.export_path or Path.cwd()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     client = WhoopClient(get_access_token(settings))
-    data = client.fetch_export(days)
+    if args.state:
+        try:
+            result = sync_export(
+                client,
+                args.state,
+                overlap=timedelta(days=args.overlap_days),
+                initial_days=settings.days_back,
+            )
+        except StateError as exc:
+            print(f"[state] {exc}", file=sys.stderr)
+            return 2
+        data = result.export
+        if result.resumed:
+            print(f"Resumed an interrupted sync; reused: {', '.join(result.reused_steps) or '-'}")
+    else:
+        data = client.fetch_export(_days_to_fetch(args, settings))
 
     filename = export_filename(datetime.now(UTC).date())
     content = serialize_export(data)
