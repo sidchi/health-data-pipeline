@@ -4,10 +4,12 @@ import pytest
 
 from whoop_exporter import client as client_mod
 from whoop_exporter.client import WhoopClient, whoop_timestamp
+from whoop_exporter.retry import RetryPolicy
 
 from .fakes import FakeResponse, FakeSession
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+NO_RETRY = RetryPolicy(max_attempts=1)
 
 
 def paged(pages):
@@ -94,7 +96,7 @@ def test_fetch_export_assembles_document_and_tolerates_optional_failures():
             "/v2/activity/workout": FakeResponse({"records": []}),
         }
     )
-    export = WhoopClient("tok", session=session).fetch_export(3, now=lambda: NOW)
+    export = WhoopClient("tok", session=session, retry=NO_RETRY).fetch_export(3, now=lambda: NOW)
 
     assert export["profile"] == {}
     assert export["body_measurements"] == {"height_meter": 1.8}
@@ -110,4 +112,4 @@ def test_fetch_export_assembles_document_and_tolerates_optional_failures():
 def test_required_endpoint_failure_propagates():
     session = FakeSession({"/v1/cycle": FakeResponse(status_code=401)})
     with pytest.raises(Exception, match="401"):
-        WhoopClient("tok", session=session).fetch_export(1, now=lambda: NOW)
+        WhoopClient("tok", session=session, retry=NO_RETRY).fetch_export(1, now=lambda: NOW)

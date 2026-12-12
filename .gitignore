@@ -2,6 +2,7 @@
 .config.json
 .whoop_token.json
 .gdrive_token.json
+.whoop_sync_state.json
 credentials.json
 .env
 

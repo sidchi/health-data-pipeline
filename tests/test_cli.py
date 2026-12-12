@@ -141,3 +141,58 @@ def test_incremental_flag_validation(argv, message, capsys):
     with pytest.raises(SystemExit):
         cli.main(argv)
     assert message in capsys.readouterr().err
+
+
+# ------------------------------------------------------------- --state sync
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--state", "s.json", "--days", "3"], "--state cannot be combined"),
+        (["--state", "s.json", "--duckdb", "h.duckdb", "--incremental"], "--state cannot"),
+        (["--state", "s.json", "--overlap-days", "-1"], "--overlap-days must be >= 0"),
+    ],
+)
+def test_state_flag_validation(argv, message, capsys):
+    with pytest.raises(SystemExit):
+        cli._parse_args(argv)
+    assert message in capsys.readouterr().err
+
+
+def test_state_flag_without_a_value_uses_the_default_file():
+    assert cli._parse_args(["--state"]).state == cli.DEFAULT_STATE_FILE
+
+
+def test_main_syncs_from_the_state_file_and_reports_resumption(offline_cli, monkeypatch, capsys):
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    calls = {}
+
+    def fake_sync(client, state_path, *, overlap, initial_days):
+        calls.update(state_path=state_path, overlap=overlap, initial_days=initial_days)
+        return SimpleNamespace(
+            export={"summary": {}, "period": {"days": 1}},
+            resumed=True,
+            reused_steps=("cycles", "recovery"),
+        )
+
+    monkeypatch.setattr(cli, "sync_export", fake_sync)
+    state = offline_cli / "s.json"
+    args = ["--out", str(offline_cli), "--no-drive", "--state", str(state), "--overlap-days", "2"]
+    assert cli.main(args) == 0
+    assert calls == {"state_path": state, "overlap": timedelta(days=2), "initial_days": 30}
+    assert "reused: cycles, recovery" in capsys.readouterr().out
+    assert SampleClient.requested_days == []  # the plain fetch was not used
+
+
+def test_main_reports_a_corrupt_state_file(offline_cli, monkeypatch, capsys):
+    from whoop_exporter.sync import StateError
+
+    def broken(*_a, **_k):
+        raise StateError("bad state")
+
+    monkeypatch.setattr(cli, "sync_export", broken)
+    assert cli.main(["--out", str(offline_cli), "--no-drive", "--state"]) == 2
+    assert "[state] bad state" in capsys.readouterr().err
