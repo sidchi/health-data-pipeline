@@ -13,6 +13,7 @@ from typing import Any
 
 import requests
 
+from .retry import RetryPolicy, call_with_retry
 from .summary import build_daily_summary
 
 logger = logging.getLogger(__name__)
@@ -51,18 +52,22 @@ class WhoopClient:
         session: requests.Session | None = None,
         base_url: str = API_BASE,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        retry: RetryPolicy | None = None,
     ) -> None:
         self._session = session or requests.Session()
+        self._retry = retry or RetryPolicy()
         self._headers = {"Authorization": f"Bearer {access_token}"}
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
 
     def get(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        resp = self._session.get(
-            f"{self._base_url}{endpoint}",
-            headers=self._headers,
-            params=params,
-            timeout=self._timeout,
+        url = f"{self._base_url}{endpoint}"
+        resp = call_with_retry(
+            lambda: self._session.get(
+                url, headers=self._headers, params=params, timeout=self._timeout
+            ),
+            self._retry,
+            describe=f"GET {endpoint}",
         )
         resp.raise_for_status()
         return resp.json()
@@ -85,33 +90,39 @@ class WhoopClient:
             params["nextToken"] = next_token
         raise RuntimeError(f"{endpoint}: exceeded {MAX_PAGES} pages; aborting pagination")
 
-    def _get_optional(self, endpoint: str) -> dict[str, Any]:
+    def get_optional(self, endpoint: str) -> dict[str, Any]:
         try:
             return self.get(endpoint)
         except requests.RequestException as exc:
             logger.warning("Optional endpoint %s failed: %s", endpoint, exc)
             return {}
 
-    def fetch_recovery_for_cycles(self, cycles: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Fetch recovery per cycle, tagging each with its cycle id and start time.
+    def fetch_recovery(self, cycle: dict[str, Any]) -> dict[str, Any] | None:
+        """Fetch the recovery for one cycle, tagged with its cycle id and start time.
 
-        Recent cycles often have no recovery yet (WHOOP answers 404), so
-        per-cycle HTTP errors are logged and skipped rather than failing the run.
+        Returns ``None`` when the cycle has no recovery. Recent cycles often have
+        none yet (WHOOP answers 404), so a 404 is not an error. Any other failure
+        (after retries) propagates: silently dropping a night because of a 503
+        would leave a hole that looks like missing data.
         """
-        recovery = []
-        for cycle in cycles:
-            cycle_id = cycle.get("id")
-            if cycle_id is None:
-                continue
-            try:
-                rec = self.get(recovery_endpoint(cycle_id))
-            except requests.HTTPError as exc:
-                logger.info("No recovery for cycle %s: %s", cycle_id, exc)
-                continue
-            rec["cycle_id"] = cycle_id
-            rec["cycle_start"] = cycle.get("start", "")
-            recovery.append(rec)
-        return recovery
+        cycle_id = cycle.get("id")
+        if cycle_id is None:
+            return None
+        try:
+            rec = self.get(recovery_endpoint(cycle_id))
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            logger.info("No recovery for cycle %s: %s", cycle_id, exc)
+            return None
+        rec["cycle_id"] = cycle_id
+        rec["cycle_start"] = cycle.get("start", "")
+        return rec
+
+    def fetch_recovery_for_cycles(self, cycles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Fetch recovery per cycle, skipping cycles that have none yet."""
+        recoveries = (self.fetch_recovery(cycle) for cycle in cycles)
+        return [rec for rec in recoveries if rec is not None]
 
     def fetch_export(
         self,
@@ -123,8 +134,8 @@ class WhoopClient:
         end = now()
         start = end - timedelta(days=days_back)
 
-        profile = self._get_optional(PROFILE_ENDPOINT)
-        body = self._get_optional(BODY_ENDPOINT)
+        profile = self.get_optional(PROFILE_ENDPOINT)
+        body = self.get_optional(BODY_ENDPOINT)
         cycles = self.paginate(CYCLE_ENDPOINT, start, end)
         recovery = self.fetch_recovery_for_cycles(cycles)
         sleep = self.paginate(SLEEP_ENDPOINT, start, end)
