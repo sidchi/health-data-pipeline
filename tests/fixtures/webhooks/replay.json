@@ -1,0 +1,24 @@
+{
+  "description": "Synthetic delivery log replayed against the handler. Ids and trace ids are made up; `at` is seconds after the first delivery; `signed_at` (default: `at`) is when WHOOP signed it, so an old value models an attacker replaying a captured request.",
+  "deliveries": [
+    {"at": 0, "type": "sleep.updated", "id": "5a3b1e00-0000-4000-8000-000000000001", "trace_id": "t-1", "expect": [200, "stored record"]},
+    {"at": 1, "type": "sleep.updated", "id": "5a3b1e00-0000-4000-8000-000000000001", "trace_id": "t-1", "expect": [200, "duplicate: already processed"]},
+    {"at": 2, "type": "recovery.updated", "id": "5a3b1e00-0000-4000-8000-000000000001", "trace_id": "t-2", "expect": [200, "stored record"]},
+    {"at": 3, "type": "workout.updated", "id": "6b4c2f00-0000-4000-8000-000000000009", "trace_id": "t-3", "expect": [200, "stored record"]},
+    {"at": 4, "type": "sleep.updated", "id": "5a3b1e00-0000-4000-8000-000000000001", "trace_id": "t-4", "expect": [200, "stored record"], "note": "re-scored: new trace id, so it is a new delivery"},
+    {"at": 5, "type": "workout.deleted", "id": "6b4c2f00-0000-4000-8000-000000000009", "trace_id": "t-5", "expect": [200, "recorded deletion"]},
+    {"at": 6, "type": "workout.updated", "id": "6b4c2f00-0000-4000-8000-000000000009", "trace_id": "t-6", "expect": [200, "record no longer exists; nothing written"], "note": "late update after the delete"},
+    {"at": 7, "type": "workout.deleted", "id": "6b4c2f00-0000-4000-8000-000000000009", "trace_id": "t-5", "expect": [200, "duplicate: already processed"]},
+    {"at": 8, "type": "sleep.updated", "id": "5a3b1e00-0000-4000-8000-000000000001", "trace_id": "t-7", "signed_at": -4000, "expect": [401, "invalid signature"], "note": "captured request replayed an hour later"},
+    {"at": 9, "type": "user.updated", "id": "1", "trace_id": "t-8", "expect": [200, "ignored: unsupported event type"]}
+  ],
+  "expected_files": {
+    "WhoopRecord-sleep-5a3b1e00-0000-4000-8000-000000000001.json": {"deleted": false, "trace_id": "t-4"},
+    "WhoopRecord-recovery-5a3b1e00-0000-4000-8000-000000000001.json": {"deleted": false, "trace_id": "t-2"},
+    "WhoopRecord-workout-6b4c2f00-0000-4000-8000-000000000009.json": {"deleted": true, "trace_id": "t-5"}
+  },
+  "expected_api_gets": {
+    "/v2/activity/sleep/5a3b1e00-0000-4000-8000-000000000001": 3,
+    "/v2/activity/workout/6b4c2f00-0000-4000-8000-000000000009": 2
+  }
+}
