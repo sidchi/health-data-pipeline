@@ -26,6 +26,7 @@ from whoop_exporter.client import (
     WORKOUT_ENDPOINT,
     WhoopClient,
 )
+from whoop_exporter.retry import RetryPolicy
 
 from .whoop_api import FIXTURE_DIR, FakeWhoopApi, load_fixture
 
@@ -46,8 +47,12 @@ def small_pages(monkeypatch):
     return 2
 
 
+NO_RETRY = RetryPolicy(max_attempts=1)
+
+
 def run_export(api: FakeWhoopApi) -> dict:
-    return WhoopClient(api.access_token, session=api).fetch_export(DAYS_BACK, now=lambda: NOW)
+    client = WhoopClient(api.access_token, session=api, retry=NO_RETRY)
+    return client.fetch_export(DAYS_BACK, now=lambda: NOW)
 
 
 # ------------------------------------------------------------------- golden
@@ -114,7 +119,7 @@ def test_failure_on_a_later_page_aborts_instead_of_exporting_partial_data(api, s
 
 
 def test_expired_access_token_surfaces_as_401(api):
-    stale = WhoopClient("access-from-yesterday", session=api)
+    stale = WhoopClient("access-from-yesterday", session=api, retry=NO_RETRY)
     with pytest.raises(requests.HTTPError, match="401"):
         stale.fetch_export(DAYS_BACK, now=lambda: NOW)
 

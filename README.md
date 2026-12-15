@@ -161,7 +161,10 @@ main.py ───▶│ gcp      ─┘   client ──▶ WHOOP REST API v1/v2 
 * **`auth`** – token exchange/refresh. WHOOP *rotates* refresh tokens, so callers persist the new
   one immediately (Secret Manager version in the cloud, `0600` file locally).
 * **`client`** – paginated fetches with timeouts and a page cap; recovery is fetched per cycle and
-  missing recoveries (404 for in-progress cycles) are skipped.
+  missing recoveries (404 for in-progress cycles) are skipped. Any other recovery failure
+  propagates, so a 503 never masquerades as "no recovery".
+* **`retry`** – every GET goes through a retry policy (see [Resilient sync](#resilient-sync)).
+* **`sync`** – incremental, resumable fetching from a persisted high-water mark.
 * **`drive`** – `WhoopExport-YYYY-MM-DD.json` is created or replaced in place, so retries are safe.
 
 ## Configuration
@@ -208,10 +211,52 @@ python whoop.py                 # DAYS_BACK days, writes JSON, uploads if config
 python whoop.py --days 21 --out ./exports --no-drive
 python whoop.py --duckdb health.duckdb               # also load the export into DuckDB
 python whoop.py --duckdb health.duckdb --incremental # fetch only since the last stored day
+python whoop.py --state                               # resumable, from a persisted high-water mark
 ```
 
 The first run opens a browser for WHOOP consent (and Google consent if Drive is configured).
 Tokens are cached in `.whoop_token.json` / `.gdrive_token.json` with `0600` permissions.
+
+## Resilient sync
+
+Two independent pieces keep a flaky network or WHOOP's rate limits from costing you data.
+
+**Retries (always on).** Every API call retries `429`, `500`, `502`, `503`, `504`, connection
+errors and timeouts, up to 5 attempts. A `429`'s `Retry-After` header (seconds or an HTTP date)
+decides the wait, capped at 60 s so a bad header cannot park a Cloud Function for an hour;
+otherwise the wait is *full-jitter* exponential backoff (a random time in
+`[0, min(60, 2^n)]` seconds), which keeps clients from retrying in lock-step. `400`, `401`,
+`403` and `404` are never retried. A page that fails is retried on its own, so pagination
+continues from the same `nextToken` rather than restarting.
+
+**Incremental, resumable runs (`--state`).**
+
+```bash
+python whoop.py --state                        # state in .whoop_sync_state.json
+python whoop.py --state ~/whoop/sync.json --overlap-days 5 --duckdb health.duckdb
+```
+
+* The state file stores a **high-water mark** per collection (cycles, sleep, workouts): the end
+  of the last window that was fetched *completely*. The next run starts at the mark minus an
+  **overlap** (3 days by default) because WHOOP re-scores records after the fact: a cycle that
+  was still open, a nap merged into a night. Repeats are harmless; the DuckDB loader only
+  rewrites rows whose content hash changed.
+* A run fixes its window up front and **checkpoints every finished step** (profile, body, cycles,
+  recovery per cycle, sleep, workouts). If it dies, the next run reuses the same window and the
+  finished steps and fetches only what is left. A checkpoint older than six hours is discarded
+  rather than resurrected.
+* The mark moves only when the whole run succeeds, so it can never point past data that was not
+  fetched. A long outage backfills the entire gap in one run.
+* The file holds health records while a run is in flight, so it is written atomically with
+  `0600` permissions, cleared on success and git-ignored. A corrupt file is an error (exit
+  code 2), not a silent reset to the default window, which would leave a gap.
+
+`--state` is the alternative to `--incremental`, which derives its start from the DuckDB store.
+Use `--state` when the store is not the source of truth (Drive-only runs) or you want resumption;
+the two flags cannot be combined, and neither can `--state` and `--days`.
+
+The Cloud Function gets the retries but not `--state`: its filesystem is ephemeral, and it already
+refetches `DAYS_BACK` days idempotently. Persisting the mark in Cloud Storage is a possible follow-up.
 
 ## Cloud Function deployment
 

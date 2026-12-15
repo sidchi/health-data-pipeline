@@ -77,6 +77,11 @@ class FakeWhoopApi:
     requests: list[Request] = field(default_factory=list)
     # Status codes to return instead of data, keyed by (path, page index).
     failures: dict[tuple[str, int], int] = field(default_factory=dict)
+    # One-shot responses served (in order) before the real data for a path, e.g. a 429 with a
+    # ``Retry-After`` header. Unlike ``failures`` they run out, so a retry then succeeds.
+    scripted: dict[str, list[FakeResponse]] = field(default_factory=dict)
+    # Paths that fail with this status on every request until removed (an outage).
+    outages: dict[str, int] = field(default_factory=dict)
     _revoked: set[str] = field(default_factory=set)
     _generation: int = 0
 
@@ -96,6 +101,10 @@ class FakeWhoopApi:
 
         if request.headers.get("Authorization") != f"Bearer {self.access_token}":
             return FakeResponse({"error": "unauthorized"}, 401)
+        if self.scripted.get(path):
+            return self.scripted[path].pop(0)
+        if status := self.outages.get(path):
+            return FakeResponse({"error": "outage"}, status)
         if path in COLLECTIONS:
             return self._collection(path, request.params)
         if path in SINGLETONS:
