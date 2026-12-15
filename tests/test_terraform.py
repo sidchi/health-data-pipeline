@@ -169,13 +169,115 @@ def test_scheduler_authenticates_and_retries(tf: dict[str, Any]) -> None:
         "google_secret_manager_secret_version",
         # Long-lived keys are what Workload Identity Federation replaces.
         "google_service_account_key",
-        # The function must never be publicly invokable.
-        "allUsers",
+        # Any Google account, not just ours.
         "allAuthenticatedUsers",
     ],
 )
 def test_security_invariants(tf_text: str, forbidden: str) -> None:
     assert forbidden not in tf_text
+
+
+def test_only_the_webhook_receiver_is_public(tf: dict[str, Any]) -> None:
+    """WHOOP cannot send a Google token, so exactly one binding grants allUsers.
+
+    The export function stays private, and the public one must be the webhook
+    (which authenticates by HMAC signature in code, not by IAM).
+    """
+    public = {
+        name: body
+        for name, body in tf["resource"]["google_cloud_run_service_iam_member"].items()
+        if body["member"] == "allUsers"
+    }
+    assert set(public) == {"webhook_public"}
+    assert "google_cloudfunctions2_function.webhook" in public["webhook_public"]["service"]
+    assert public["webhook_public"]["role"] == "roles/run.invoker"
+    for path in TF_DIR.glob("*.tf"):
+        if path.name != "webhook.tf":
+            assert "allUsers" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_webhook_is_opt_in(tf: dict[str, Any]) -> None:
+    assert tf["variable"]["enable_webhook"]["default"] is False
+    webhook_resources = {
+        ("google_service_account", "webhook"),
+        ("google_storage_bucket", "webhook_state"),
+        ("google_storage_bucket_iam_member", "webhook_state"),
+        ("google_secret_manager_secret_iam_member", "webhook_version_adder"),
+        ("google_cloudfunctions2_function", "webhook"),
+        ("google_cloud_run_service_iam_member", "webhook_public"),
+    }
+    for kind, name in webhook_resources:
+        assert "enable_webhook" in str(
+            tf["resource"][kind][name]["count"]
+        ) or "webhook_count" in str(tf["resource"][kind][name]["count"]), (kind, name)
+    accessor = tf["resource"]["google_secret_manager_secret_iam_member"]["webhook_accessor"]
+    assert "enable_webhook" in str(accessor["for_each"])
+
+
+@pytest.fixture(scope="module")
+def webhook_function(tf: dict[str, Any]) -> dict[str, Any]:
+    return tf["resource"]["google_cloudfunctions2_function"]["webhook"]
+
+
+def test_webhook_entry_point_exists_in_main(webhook_function: dict[str, Any]) -> None:
+    entry_point = webhook_function["build_config"][0]["entry_point"]
+    assert entry_point != "trigger_upload"
+    assert callable(getattr(main, entry_point, None))
+
+
+def test_webhook_env_satisfies_load_settings(webhook_function: dict[str, Any]) -> None:
+    service = _service_config(webhook_function)
+    plain = set(service["environment_variables"])
+    secret = {block["key"] for block in service["secret_environment_variables"]}
+    assert not plain & secret
+    # The signing key is the client secret, so it must arrive as a secret.
+    assert {"WHOOP_CLIENT_ID", "WHOOP_CLIENT_SECRET"} <= secret
+
+    env = {key: "x" for key in plain | secret}
+    env["WEBHOOK_TOLERANCE_SECONDS"] = "300"
+    no_file = Path("/nonexistent.json")
+    settings = config.load_settings(
+        env, no_file, require_drive_folder=True, require_webhook_bucket=True
+    )
+    assert settings.webhook_state_bucket == "x"
+    for missing in ("WHOOP_CLIENT_SECRET", "GDRIVE_FOLDER_ID", "WEBHOOK_STATE_BUCKET"):
+        partial = {k: v for k, v in env.items() if k != missing}
+        with pytest.raises(config.ConfigError, match=missing):
+            config.load_settings(
+                partial, no_file, require_drive_folder=True, require_webhook_bucket=True
+            )
+
+
+def test_webhook_tolerance_validation_matches_the_function(tf: dict[str, Any]) -> None:
+    variable = tf["variable"]["webhook_tolerance_seconds"]
+    assert variable["default"] == config.DEFAULT_WEBHOOK_TOLERANCE_SECONDS
+    assert ">= 30" in variable["validation"][0]["condition"]
+    assert "<= 3600" in variable["validation"][0]["condition"]
+
+
+def test_webhook_serialises_token_rotation(webhook_function: dict[str, Any]) -> None:
+    service = _service_config(webhook_function)
+    assert service["max_instance_count"] == 1
+    assert service["max_instance_request_concurrency"] == 1
+
+
+def test_webhook_has_its_own_identity_and_bucket(
+    tf: dict[str, Any], webhook_function: dict[str, Any]
+) -> None:
+    assert (
+        "google_service_account.webhook"
+        in _service_config(webhook_function)["service_account_email"]
+    )
+    iam = tf["resource"]["google_storage_bucket_iam_member"]["webhook_state"]
+    assert iam["role"] == "roles/storage.objectAdmin"
+    assert "google_service_account.webhook" in iam["member"]
+    bucket = tf["resource"]["google_storage_bucket"]["webhook_state"]
+    assert bucket["public_access_prevention"] == "enforced"
+    assert bucket["uniform_bucket_level_access"] is True
+    assert bucket["lifecycle_rule"][0]["action"][0]["type"] == "Delete"
+    adder = tf["resource"]["google_secret_manager_secret_iam_member"]["webhook_version_adder"]
+    assert adder["role"] == "roles/secretmanager.secretVersionAdder"
+    assert 'this["refresh_token"]' in adder["secret_id"]
 
 
 def test_workload_identity_is_pinned_to_one_repository(tf: dict[str, Any]) -> None:
