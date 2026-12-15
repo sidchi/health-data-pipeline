@@ -98,3 +98,31 @@ variable "labels" {
     managed-by = "terraform"
   }
 }
+
+variable "enable_webhook" {
+  description = "Deploy the WHOOP webhook receiver. It is publicly invokable (WHOOP cannot send a Google token); requests are authenticated by HMAC signature. Off by default; an organization policy that forbids public invokers will make the apply fail."
+  type        = bool
+  default     = false
+}
+
+variable "webhook_tolerance_seconds" {
+  description = "Reject deliveries whose signed timestamp differs from now by more than this (replay protection). Same range the function accepts."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.webhook_tolerance_seconds >= 30 && var.webhook_tolerance_seconds <= 3600 && floor(var.webhook_tolerance_seconds) == var.webhook_tolerance_seconds
+    error_message = "webhook_tolerance_seconds must be a whole number between 30 and 3600."
+  }
+}
+
+variable "webhook_state_retention_days" {
+  description = "Delete delivery-ledger objects after this many days. Must exceed WHOOP's retry window (about an hour); a week is ample."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.webhook_state_retention_days >= 1 && floor(var.webhook_state_retention_days) == var.webhook_state_retention_days
+    error_message = "webhook_state_retention_days must be a whole number of at least 1."
+  }
+}

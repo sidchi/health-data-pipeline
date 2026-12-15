@@ -176,6 +176,8 @@ main.py ───▶│ gcp      ─┘   client ──▶ WHOOP REST API v1/v2 
 | `GDRIVE_FOLDER_ID` | Cloud Function: yes; CLI: optional | — | Drive folder (or Shared Drive folder) to write into |
 | `WHOOP_SECRET_ID` | no | `whoop-refresh-token` | Secret Manager secret holding the refresh token |
 | `DAYS_BACK` | no | `7` | Days of history per export (1–365) |
+| `WEBHOOK_STATE_BUCKET` | webhook function: yes | — | Cloud Storage bucket for the webhook delivery ledger |
+| `WEBHOOK_TOLERANCE_SECONDS` | no | `300` | Webhook: max age/skew of the signed timestamp (30–3600) |
 | `EXPORT_PATH` | no | current directory | CLI output directory |
 | `WHOOP_EXPORTER_CONFIG` | no | `./.config.json` | Alternative path for the JSON config file |
 
@@ -319,6 +321,62 @@ See its README for the one-time bootstrap and the GitHub Actions setup.
 
 The handler returns HTTP 500 on any failure so Cloud Scheduler's retry policy kicks in; the
 response body never contains exception details (they go to Cloud Logging).
+
+## WHOOP webhooks
+
+Polling once a day means a re-scored night shows up a day late. WHOOP can instead push a small
+notification (`sleep.updated`, `recovery.updated`, `workout.updated` and the matching `.deleted`
+events) when a record changes. The `whoop_webhook` Cloud Function (`main.py`, logic in
+`whoop_exporter/webhook.py`) turns each notification into one targeted API call:
+
+1. **Verify.** The signature is `base64(HMAC-SHA256(client_secret, timestamp + raw body))`
+   (`X-WHOOP-Signature`, `X-WHOOP-Signature-Timestamp`). It is compared in constant time over the
+   *raw* bytes, and a correctly signed request whose timestamp is more than 5 minutes off is
+   rejected as a replay. Nothing else (no Drive, Storage or WHOOP client, no token refresh) is
+   created until this passes, because the URL is public. Bad signature: 401. Malformed body: 400.
+   Unsupported event types are acknowledged (200) and ignored, so WHOOP does not retry them.
+2. **De-duplicate.** WHOOP delivers at least once and retries anything that is not a 2xx. A
+   *delivery ledger* in Cloud Storage records each delivery (keyed by event type, id and
+   `trace_id`) as `processing` with a 2-minute lease, then `done`. Creation uses a generation
+   precondition (`if_generation_match=0`), so exactly one of any number of concurrent copies
+   wins; the others get 200 (done) or 503 (still in progress, so WHOOP asks again later). A
+   crashed claimant's lease expires and the next retry takes over, again by generation
+   precondition. A genuine re-score carries a new `trace_id`, so it is *not* mistaken for a
+   duplicate.
+3. **Fetch only what changed.** `sleep.updated` and `workout.updated` fetch that one record by id;
+   `recovery.updated` carries the id of the *sleep* the recovery was scored from, so the handler
+   resolves sleep, then cycle, then the per-cycle recovery (the same shape the batch export has).
+   The result is written to the Drive folder as `WhoopRecord-<kind>-<id>.json`, replaced in
+   place. `*.deleted` writes a tombstone (`"deleted": true`) without calling the API.
+4. **Acknowledge or retry.** On any failure the claim is released and the handler answers 500, so
+   WHOOP redelivers; on success the delivery is marked done.
+
+Because the handler always writes the record's *current* state, late and out-of-order deliveries
+converge: an `updated` that arrives after the record was deleted finds a 404, writes nothing and
+cannot resurrect it.
+
+Deploy it with Terraform (`enable_webhook = true`, see [infra/terraform](infra/terraform/README.md)),
+register the `webhook_url` output in the WHOOP developer dashboard (webhook model version v2), and
+share the Drive folder with the `webhook_service_account`. To exercise a deployment or a local
+`functions-framework --target whoop_webhook` process with correctly signed requests:
+
+```bash
+export WHOOP_CLIENT_SECRET=...        # from the environment, never the command line
+python -m tools.replay_webhook --url http://localhost:8080 \
+    --type sleep.updated --id <one of your sleep ids> --repeat 3   # 1x stored, 2x duplicate
+python -m tools.replay_webhook --url ... --id <id> --age 3600       # signed an hour ago: 401
+```
+
+The unit tests replay a recorded delivery log (`tests/fixtures/webhooks/replay.json`: duplicates,
+a re-score, a delete followed by a late update, a stale replay) against the handler.
+
+**Trade-offs.** The webhook and the daily export share one rotating refresh token. Both functions
+run one request at a time, and a refresh that is rejected re-reads the secret once and retries if
+a sibling rotated it in between, but two *different* functions can still collide; the daily
+export remains the safety net that backfills anything a delivery missed. The `WhoopRecord-*.json`
+files are not yet read by `health_pipeline`; merging them into the DuckDB store is a follow-up.
+Recovery ids in the v2 webhook are assumed to be the sleep id, per WHOOP's public documentation;
+verify against a live delivery before relying on it.
 
 ## Sample data
 

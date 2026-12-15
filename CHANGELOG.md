@@ -32,6 +32,13 @@ All notable changes to this project. The format follows
   persisted per-collection high-water mark with an overlap for re-scored records and resumes an
   interrupted run from its checkpointed steps (`whoop_exporter.sync`).
 
+- **WHOOP webhooks** (Phase 2, item 5): `whoop_webhook` Cloud Function verifies WHOOP's HMAC
+  signature (constant time, replay window), de-duplicates deliveries with a Cloud Storage ledger
+  (`whoop_exporter.ledger`, atomic via generation preconditions, leased so a crashed run is
+  retried), fetches only the changed record and writes `WhoopRecord-<kind>-<id>.json` (a tombstone
+  for deletions); opt-in Terraform (`enable_webhook`), `python -m tools.replay_webhook`, and replay
+  tests.
+
 ### Fixed
 
 - A recovery request that fails with anything other than 404 now fails the run instead of being
@@ -42,6 +49,8 @@ All notable changes to this project. The format follows
 
 ### Changed
 
+- Refreshing the WHOOP token re-reads the secret and retries once when the refresh is rejected
+  and a sibling function has rotated the token meanwhile.
 - The `quality` and `reconcile` CLIs share their input flags and loading through
   `health_pipeline.inputs`.
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .auth import refresh_access_token
+from .auth import TokenError, refresh_access_token
 from .config import Settings
 
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
@@ -39,10 +39,26 @@ class SecretManagerRefreshTokenStore:
 def get_access_token(
     settings: Settings, store: SecretManagerRefreshTokenStore, **kwargs: Any
 ) -> str:
-    """Refresh the WHOOP access token, persisting the rotated refresh token first."""
-    token = refresh_access_token(
-        store.load(), settings.whoop_client_id, settings.whoop_client_secret, **kwargs
-    )
+    """Refresh the WHOOP access token, persisting the rotated refresh token first.
+
+    WHOOP kills the old refresh token on every use. The daily export and the
+    webhook function share one secret, so each may find that the other rotated
+    it between its read and its refresh. When a refresh is rejected, re-read the
+    secret once: if it changed, retry with the newer token; if not, the token
+    really is bad and the error propagates.
+    """
+    used = store.load()
+    try:
+        token = refresh_access_token(
+            used, settings.whoop_client_id, settings.whoop_client_secret, **kwargs
+        )
+    except TokenError:
+        latest = store.load()
+        if latest == used:
+            raise
+        token = refresh_access_token(
+            latest, settings.whoop_client_id, settings.whoop_client_secret, **kwargs
+        )
     if token.get("refresh_token"):
         store.save(token["refresh_token"])
     return token["access_token"]

@@ -32,3 +32,13 @@ output "github_deployer_service_account" {
   description = "Set as the GCP_DEPLOY_SA repository variable (null when github_repository is unset)."
   value       = local.github_enabled ? google_service_account.deployer[0].email : null
 }
+
+output "webhook_url" {
+  description = "Register this as the webhook URL (model version v2) in the WHOOP developer dashboard. Null unless enable_webhook is true."
+  value       = var.enable_webhook ? google_cloudfunctions2_function.webhook[0].service_config[0].uri : null
+}
+
+output "webhook_service_account" {
+  description = "Share the destination Drive folder with this account as Content manager. Null unless enable_webhook is true."
+  value       = var.enable_webhook ? google_service_account.webhook[0].email : null
+}

@@ -5,6 +5,7 @@ import pytest
 
 from whoop_exporter.config import (
     DEFAULT_DAYS_BACK,
+    DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
     DEFAULT_WHOOP_SECRET_ID,
     ConfigError,
     load_settings,
@@ -99,3 +100,28 @@ def test_example_config_has_only_placeholders():
     values = json.loads(example.read_text())
     assert values["WHOOP_CLIENT_SECRET"].startswith("YOUR_")
     assert values["GDRIVE_FOLDER_ID"].startswith("YOUR_")
+
+
+def test_webhook_settings_default_and_parse():
+    base = {"WHOOP_CLIENT_ID": "a", "WHOOP_CLIENT_SECRET": "b"}
+    none = Path("/nonexistent.json")
+    defaults = load_settings(base, none)
+    assert defaults.webhook_state_bucket is None
+    assert defaults.webhook_tolerance_seconds == DEFAULT_WEBHOOK_TOLERANCE_SECONDS
+    custom = load_settings(
+        {**base, "WEBHOOK_STATE_BUCKET": " b ", "WEBHOOK_TOLERANCE_SECONDS": "60"}, none
+    )
+    assert (custom.webhook_state_bucket, custom.webhook_tolerance_seconds) == ("b", 60)
+
+
+def test_webhook_bucket_can_be_required():
+    base = {"WHOOP_CLIENT_ID": "a", "WHOOP_CLIENT_SECRET": "b"}
+    with pytest.raises(ConfigError, match="WEBHOOK_STATE_BUCKET"):
+        load_settings(base, Path("/nonexistent.json"), require_webhook_bucket=True)
+
+
+@pytest.mark.parametrize("raw", ["abc", "29", "3601", "1.5"])
+def test_webhook_tolerance_must_be_a_sane_integer(raw):
+    env = {"WHOOP_CLIENT_ID": "a", "WHOOP_CLIENT_SECRET": "b", "WEBHOOK_TOLERANCE_SECONDS": raw}
+    with pytest.raises(ConfigError, match="WEBHOOK_TOLERANCE_SECONDS"):
+        load_settings(env, Path("/nonexistent.json"))

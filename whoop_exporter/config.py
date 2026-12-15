@@ -23,6 +23,7 @@ from pathlib import Path
 DEFAULT_CONFIG_FILE = Path(__file__).resolve().parent.parent / ".config.json"
 DEFAULT_WHOOP_SECRET_ID = "whoop-refresh-token"  # noqa: S105 (secret *name*)
 DEFAULT_DAYS_BACK = 7
+DEFAULT_WEBHOOK_TOLERANCE_SECONDS = 300
 
 # Environment variable that may point at an alternative config file.
 CONFIG_FILE_ENV = "WHOOP_EXPORTER_CONFIG"
@@ -42,6 +43,10 @@ class Settings:
     whoop_secret_id: str = DEFAULT_WHOOP_SECRET_ID
     days_back: int = DEFAULT_DAYS_BACK
     export_path: Path | None = None
+    # Webhook function only: bucket holding the delivery ledger, and how far a
+    # signed timestamp may differ from now before the delivery is rejected.
+    webhook_state_bucket: str | None = None
+    webhook_tolerance_seconds: int = DEFAULT_WEBHOOK_TOLERANCE_SECONDS
 
 
 def _read_config_file(path: Path) -> dict[str, str]:
@@ -68,11 +73,24 @@ def _parse_days_back(raw: str | None) -> int:
     return days
 
 
+def _parse_tolerance(raw: str | None) -> int:
+    if raw is None or raw == "":
+        return DEFAULT_WEBHOOK_TOLERANCE_SECONDS
+    try:
+        seconds = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"WEBHOOK_TOLERANCE_SECONDS must be an integer, got {raw!r}") from exc
+    if not 30 <= seconds <= 3600:
+        raise ConfigError(f"WEBHOOK_TOLERANCE_SECONDS must be between 30 and 3600, got {seconds}")
+    return seconds
+
+
 def load_settings(
     env: Mapping[str, str] | None = None,
     config_file: Path | None = None,
     *,
     require_drive_folder: bool = False,
+    require_webhook_bucket: bool = False,
 ) -> Settings:
     """Build :class:`Settings` from the environment and an optional JSON file.
 
@@ -100,6 +118,8 @@ def load_settings(
     required = ["WHOOP_CLIENT_ID", "WHOOP_CLIENT_SECRET"]
     if require_drive_folder:
         required.append("GDRIVE_FOLDER_ID")
+    if require_webhook_bucket:
+        required.append("WEBHOOK_STATE_BUCKET")
     missing = [key for key in required if not get(key)]
     if missing:
         raise ConfigError(
@@ -116,4 +136,6 @@ def load_settings(
         whoop_secret_id=get("WHOOP_SECRET_ID") or DEFAULT_WHOOP_SECRET_ID,
         days_back=_parse_days_back(get("DAYS_BACK")),
         export_path=Path(export_path).expanduser() if export_path else None,
+        webhook_state_bucket=get("WEBHOOK_STATE_BUCKET"),
+        webhook_tolerance_seconds=_parse_tolerance(get("WEBHOOK_TOLERANCE_SECONDS")),
     )

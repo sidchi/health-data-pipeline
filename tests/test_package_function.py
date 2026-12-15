@@ -157,7 +157,13 @@ def repo_build(tmp_path_factory: pytest.TempPathFactory) -> pf.BuildResult:
 
 def test_repository_archive_ships_only_the_function(repo_build: pf.BuildResult) -> None:
     files = set(repo_build.files)
-    assert {"main.py", "requirements.txt", "whoop_exporter/client.py"} <= files
+    assert {
+        "main.py",
+        "requirements.txt",
+        "whoop_exporter/client.py",
+        "whoop_exporter/webhook.py",
+        "whoop_exporter/ledger.py",
+    } <= files
     for excluded in ("whoop.py", "whoop_exporter/cli.py", "whoop_exporter/sample.py"):
         assert excluded not in files
     prefixes = (

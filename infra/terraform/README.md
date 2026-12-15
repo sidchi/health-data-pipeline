@@ -27,6 +27,7 @@ flowchart LR
 | `secrets.tf` | Secret containers and access policy, never secret values |
 | `function.tf` | Source bucket, uploaded archive, the Cloud Function |
 | `scheduler.tf` | Daily Cloud Scheduler job with OIDC auth and retries |
+| `webhook.tf` | Optional (`enable_webhook`): the public WHOOP webhook receiver, its service account and delivery-ledger bucket |
 | `github_oidc.tf` | Workload Identity pool/provider and the CI deployer (only when `github_repository` is set) |
 
 ## Design decisions
@@ -41,6 +42,15 @@ flowchart LR
   account that can only invoke. Builds use their own account.
 * **One instance, one request.** `max_instance_count = 1` and concurrency 1 mean two overlapping
   runs can never race to rotate the refresh token and lock the exporter out.
+* **The webhook receiver is the one public endpoint, and it is opt-in.** WHOOP cannot attach a
+  Google token, so `webhook.tf` grants `allUsers` the invoker role on that function only (a test
+  fails if any other binding is public); the function authenticates each request by HMAC
+  signature before touching anything. It has its own service account, a ledger bucket with a
+  7-day lifecycle rule, and the same one-instance/one-request limit as the export, because every
+  delivery may refresh (and so rotate) the WHOOP token. Enable it with `enable_webhook = true`
+  (or the `ENABLE_WEBHOOK` repository variable for the deploy workflow), then register the
+  `webhook_url` output in the WHOOP developer dashboard and share the Drive folder with the
+  `webhook_service_account`.
 * **Deterministic packaging.** `python -m tools.package_function` builds the zip from the same
   `.gcloudignore` that `gcloud functions deploy` uses, with fixed timestamps and ordering. The
   object is named after the archive's SHA-256, so an unchanged tree is a no-op plan rather than a
