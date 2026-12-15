@@ -31,6 +31,18 @@ SLEEP_ENDPOINT = "/v2/activity/sleep"
 WORKOUT_ENDPOINT = "/v2/activity/workout"
 
 
+def sleep_endpoint(sleep_id: Any) -> str:
+    return f"{SLEEP_ENDPOINT}/{sleep_id}"
+
+
+def workout_endpoint(workout_id: Any) -> str:
+    return f"{WORKOUT_ENDPOINT}/{workout_id}"
+
+
+def cycle_endpoint(cycle_id: Any) -> str:
+    return f"{CYCLE_ENDPOINT}/{cycle_id}"
+
+
 def recovery_endpoint(cycle_id: Any) -> str:
     return f"/v2/cycle/{cycle_id}/recovery"
 
@@ -89,6 +101,40 @@ class WhoopClient:
                 return records
             params["nextToken"] = next_token
         raise RuntimeError(f"{endpoint}: exceeded {MAX_PAGES} pages; aborting pagination")
+
+    def get_record(self, endpoint: str) -> dict[str, Any] | None:
+        """Fetch one record, or ``None`` if WHOOP answers 404 (deleted or never existed).
+
+        Any other failure (after retries) propagates: a webhook handler must
+        fail loudly so WHOOP redelivers, not mistake an outage for a deletion.
+        """
+        try:
+            return self.get(endpoint)
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                return None
+            raise
+
+    def fetch_sleep(self, sleep_id: str) -> dict[str, Any] | None:
+        return self.get_record(sleep_endpoint(sleep_id))
+
+    def fetch_workout(self, workout_id: str) -> dict[str, Any] | None:
+        return self.get_record(workout_endpoint(workout_id))
+
+    def fetch_recovery_for_sleep(self, sleep_id: str) -> dict[str, Any] | None:
+        """Fetch the recovery a ``recovery.*`` webhook refers to.
+
+        The event carries the id of the *sleep* the recovery was scored from, not
+        a recovery id: resolve sleep -> cycle, then use the per-cycle endpoint the
+        batch export uses, so the record has the same shape (``cycle_id`` and
+        ``cycle_start`` added).
+        """
+        sleep = self.fetch_sleep(sleep_id)
+        cycle_id = sleep.get("cycle_id") if sleep else None
+        if cycle_id is None:
+            return None
+        cycle = self.get_record(cycle_endpoint(cycle_id))
+        return self.fetch_recovery(cycle) if cycle else None
 
     def get_optional(self, endpoint: str) -> dict[str, Any]:
         try:
