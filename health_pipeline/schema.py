@@ -35,13 +35,23 @@ within one source; records are never blended across sources.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime, timezone
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
-SCHEMA_VERSION = 1
+#: Version of the serialised document written by :meth:`HealthDataset.to_dict`.
+#:
+#: * **v1** — ``{"schema_version", "sources", "records"}``.
+#: * **v2** — adds ``"units"`` (the unit of every numeric field) and ``"counts"``
+#:   (records per kind), so a file explains itself and a truncated one is
+#:   detectable. The records themselves are unchanged, which is why v1 files
+#:   upgrade losslessly (:func:`upgrade_payload`).
+SCHEMA_VERSION = 2
+#: Versions :meth:`HealthDataset.from_dict` reads. Older ones are upgraded on the way in.
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 
 KCAL_TO_KJ = 4.184
 
@@ -76,6 +86,24 @@ class Sport(StrEnum):
 
 class SchemaError(ValueError):
     """A record violates an invariant of the unified model."""
+
+
+_UNIT_SUFFIXES = {
+    "_s": "s",
+    "_kj": "kJ",
+    "_bpm": "bpm",
+    "_ms": "ms",
+    "_c": "degC",
+    "_pct": "%",
+    "_m": "m",
+}
+_UNIT_NAMES = {
+    "readiness_score": "score 0-100 (vendor scale)",
+    "activity_score": "score 0-100 (vendor scale)",
+    "strain": "WHOOP strain 0-21",
+    "steps": "count",
+    "respiratory_rate_bpm": "breaths/min",
+}
 
 
 def _require_aware(name: str, value: datetime) -> None:
@@ -125,6 +153,54 @@ def wake_day(end: datetime) -> date:
     flight or a DST change during the night cannot move the night to another day.
     """
     return end.date()
+
+
+def field_units() -> dict[str, dict[str, str]]:
+    """``{kind: {field: unit}}`` for every numeric field, derived from the dataclasses.
+
+    Units follow the naming convention in the module docstring (``_s``, ``_kj``,
+    ``_bpm``, ...); a numeric field that follows neither the suffix convention nor
+    :data:`_UNIT_NAMES` raises, so adding a field forces a unit decision.
+    """
+    out: dict[str, dict[str, str]] = {}
+    for cls in (SleepSession, DailyRecovery, DailyActivity, Workout):
+        units: dict[str, str] = {}
+        for f in fields(cls):
+            annotation = str(f.type)
+            if not any(t in annotation for t in ("int", "float")) or "bool" in annotation:
+                continue
+            unit = _UNIT_NAMES.get(f.name) or next(
+                (u for suffix, u in _UNIT_SUFFIXES.items() if f.name.endswith(suffix)), None
+            )
+            if unit is None:
+                raise SchemaError(f"{cls.kind}.{f.name} has no unit")
+            units[f.name] = unit
+        out[cls.kind] = units
+    return out
+
+
+def upgrade_payload(data: Mapping[str, Any]) -> dict[str, Any]:
+    """A serialised dataset of any supported version, as the current version.
+
+    v1 → v2 only adds the self-describing ``units`` and ``counts`` blocks;
+    records are carried over untouched, so the upgrade is lossless and
+    idempotent. Raises :class:`SchemaError` for an unknown version, or a v2
+    document whose ``counts`` disagree with its records (a truncated file).
+    """
+    version = data.get("schema_version")
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise SchemaError(f"unsupported schema_version {version!r}")
+    records = list(data.get("records", []))
+    counts = dict(sorted(Counter(r.get("kind") for r in records).items()))
+    if version == SCHEMA_VERSION and data.get("counts", counts) != counts:
+        raise SchemaError(f"counts {data['counts']!r} do not match the records {counts!r}")
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "sources": sorted(data.get("sources", [])),
+        "units": field_units(),
+        "counts": counts,
+        "records": records,
+    }
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -405,15 +481,16 @@ class HealthDataset:
 
     def to_dict(self) -> dict[str, Any]:
         ordered = self.sorted()
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "sources": sorted(s.value for s in self.sources),
-            "records": [record_to_dict(r) for r in ordered],
-        }
+        return upgrade_payload(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "sources": sorted(s.value for s in self.sources),
+                "records": [record_to_dict(r) for r in ordered],
+            }
+        )
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
-        version = data.get("schema_version")
-        if version != SCHEMA_VERSION:
-            raise SchemaError(f"unsupported schema_version {version!r}")
-        return cls.of(record_from_dict(r) for r in data.get("records", []))
+        """Read a serialised dataset of any supported version (v1 is upgraded first)."""
+        upgraded = upgrade_payload(data)
+        return cls.of(record_from_dict(r) for r in upgraded["records"])

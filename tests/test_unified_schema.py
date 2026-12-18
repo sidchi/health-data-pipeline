@@ -16,8 +16,10 @@ from health_pipeline.schema import (
     Source,
     Sport,
     Workout,
+    field_units,
     record_from_dict,
     record_to_dict,
+    upgrade_payload,
 )
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -152,6 +154,80 @@ class TestSerialisation:
     def test_unsupported_schema_version(self) -> None:
         with pytest.raises(SchemaError, match="schema_version"):
             HealthDataset.from_dict({"schema_version": 99, "records": []})
+
+
+def v1_payload() -> dict:
+    """What a v1 release wrote: no ``units`` or ``counts``."""
+    payload = HealthDataset.of(ALL_RECORDS).to_dict()
+    return {
+        "schema_version": 1,
+        "sources": payload["sources"],
+        "records": payload["records"],
+    }
+
+
+class TestVersion2:
+    def test_envelope_is_self_describing(self) -> None:
+        payload = HealthDataset.of(ALL_RECORDS).to_dict()
+        assert payload["schema_version"] == 2
+        expected = {}
+        for record in ALL_RECORDS:
+            expected[record.kind] = expected.get(record.kind, 0) + 1
+        assert payload["counts"] == dict(sorted(expected.items()))
+        assert sum(payload["counts"].values()) == len(ALL_RECORDS)
+        assert payload["units"]["sleep"]["time_asleep_s"] == "s"
+        assert payload["units"]["recovery"]["hrv_rmssd_ms"] == "ms"
+        assert payload["units"]["workout"]["distance_m"] == "m"
+        assert payload["units"]["sleep"]["respiratory_rate_bpm"] == "breaths/min"
+
+    def test_every_numeric_field_has_a_unit_and_nothing_else_does(self) -> None:
+        units = field_units()
+        assert set(units) == {"sleep", "recovery", "activity", "workout"}
+        assert "is_nap" not in units["sleep"]
+        assert "source_id" not in units["sleep"]
+        assert "sport" not in units["workout"]
+        assert units["activity"]["steps"] == "count"
+
+    def test_v1_files_load_unchanged(self) -> None:
+        loaded = HealthDataset.from_dict(v1_payload())
+        assert loaded.sorted().to_dict() == HealthDataset.of(ALL_RECORDS).sorted().to_dict()
+
+    def test_upgrade_only_adds_the_new_blocks(self) -> None:
+        old = v1_payload()
+        new = upgrade_payload(old)
+        assert new["schema_version"] == SCHEMA_VERSION
+        assert new["records"] == old["records"]
+        assert set(new) - set(old) == {"units", "counts"}
+
+    def test_upgrade_is_idempotent(self) -> None:
+        once = upgrade_payload(v1_payload())
+        assert upgrade_payload(once) == once
+
+    def test_a_truncated_v2_file_is_detected(self) -> None:
+        payload = HealthDataset.of(ALL_RECORDS).to_dict()
+        payload["records"] = payload["records"][:-1]
+        with pytest.raises(SchemaError, match="counts"):
+            HealthDataset.from_dict(payload)
+
+    def test_a_field_without_a_unit_cannot_be_added_silently(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import dataclasses
+
+        from health_pipeline import schema
+
+        @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+        class Odd(schema.DailyRecovery):
+            mystery: float | None = None
+
+        monkeypatch.setattr(schema, "DailyRecovery", Odd)
+        with pytest.raises(SchemaError, match="mystery has no unit"):
+            field_units()
+
+    def test_version_zero_and_missing_are_rejected(self) -> None:
+        for bad in ({"records": []}, {"schema_version": 0, "records": []}):
+            with pytest.raises(SchemaError, match="unsupported schema_version"):
+                upgrade_payload(bad)
 
 
 class TestDataset:
