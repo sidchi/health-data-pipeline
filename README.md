@@ -485,6 +485,58 @@ How loads stay safe to repeat:
 
 DuckDB allows one writer per file, which suits a personal cron job; `*.duckdb` is git-ignored.
 
+## Schema versions, upgrades and Parquet
+
+Two versions move together but are independent:
+
+| What | Version | Changed in v2 |
+| --- | --- | --- |
+| Unified JSON (`--output`, `HealthDataset.to_dict`) | `schema_version: 2` | adds `units` (unit of every numeric field) and `counts` (records per kind). Records are unchanged, so v1 files still load and upgrade losslessly; a v2 file whose `counts` disagree with its records (truncated) is rejected. |
+| DuckDB store (`schema_migrations`) | `2` | migration 2 adds the `export_partitions` ledger used by the Parquet export. Existing rows are untouched. |
+
+Opening a store with `HealthStore` applies pending migrations automatically. To do it
+deliberately, with a backup first:
+
+```bash
+python -m health_pipeline.upgrade --dry-run unified.json health.duckdb   # report only
+python -m health_pipeline.upgrade unified.json health.duckdb             # keeps *.v1.bak copies
+```
+
+Up-to-date files are never touched, `--no-backup` skips the copy, and a store written by newer
+code is refused rather than downgraded.
+
+### Parquet export
+
+```bash
+python -m health_pipeline --whoop sample_data/whoop_sample_export.json --duckdb health.duckdb \
+    --parquet parquet/            # add --parquet-full to rewrite every partition
+```
+
+```text
+parquet/_manifest.json
+parquet/daily_recovery/source=whoop/month=2026-01/part-0.parquet
+parquet/sleep_sessions/source=oura/month=2026-02/part-0.parquet
+...
+```
+
+* **Partitioned by `source` and `month`**, where the month is the record's attributed local day
+  ([docs/time.md](docs/time.md)), so a night and its recovery always share a month. Partition
+  columns live in the path only; any Hive-aware reader restores them:
+  `SELECT * FROM read_parquet('parquet/daily_recovery/*/*/*.parquet', hive_partitioning = true)`.
+* **Incremental.** The ledger remembers each partition's row count and the load run it reflected;
+  an export rewrites only partitions that changed (a new row, a re-scored one), are missing, or
+  everything with `--parquet-full`. A re-scored record rewrites one file.
+* **Crash-safe.** Files are written to a temp name and renamed; the ledger row is committed after
+  the rename and `_manifest.json` last, so an interrupted export is finished by the next run.
+* **Read back** with `health_pipeline.parquet.read_parquet(dir, sources=..., start=..., end=...)`,
+  which prunes partitions by directory name and returns the same `HealthDataset` as the store.
+
+[docs/benchmarks.md](docs/benchmarks.md) measures five years of synthetic data across three
+sources (`python -m tools.bench_parquet`): the Parquet export is about 38% of the JSON size, an
+unchanged re-export takes tens of milliseconds, and queries over the native DuckDB table remain
+faster than over the files, which is why Parquet is the interchange format and not a replacement
+for the store.
+
 ## Dashboard
 
 [`dashboard/`](dashboard/) is a static React + [Recharts](https://recharts.org/) app that charts
