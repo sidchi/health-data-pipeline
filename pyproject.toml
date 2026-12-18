@@ -21,6 +21,10 @@ ignore = [
 # Table and column names interpolated into SQL come only from the module's own
 # TABLES constant; every value is a bound parameter.
 "health_pipeline/store.py" = ["S608"]
+# Same rule: table names come from TABLES, paths are quote-escaped, values are bound parameters.
+"health_pipeline/parquet.py" = ["S608"]
+# Benchmark queries are built from constants and generated dates, never from input.
+"tools/bench_parquet.py" = ["S608"]
 # CI-only smoke test: fixed docker commands and http://127.0.0.1 requests.
 "tools/compose_smoke.py" = ["S310", "S603", "S607"]
 
