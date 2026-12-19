@@ -52,6 +52,13 @@ def as_dict(dataset: HealthDataset) -> dict:
     return dataset.sorted().to_dict()
 
 
+def _counts(db: Path) -> dict[str, int]:
+    import duckdb
+
+    with duckdb.connect(str(db), read_only=True) as con:
+        return {t.name: con.execute(f"SELECT count(*) FROM {t.name}").fetchone()[0] for t in TABLES}
+
+
 class TestMigrations:
     def test_fresh_store_is_at_latest_version(self, store: HealthStore) -> None:
         assert store.schema_version() == SCHEMA_VERSION
@@ -73,6 +80,37 @@ class TestMigrations:
             )
         with pytest.raises(RuntimeError, match="newer than this code"):
             HealthStore(db)
+
+    def test_v1_database_with_data_migrates_to_v2_without_losing_rows(
+        self, tmp_path: Path, datasets
+    ) -> None:
+        db = tmp_path / "old.duckdb"
+        with HealthStore(db) as s:
+            for source, dataset in datasets.items():
+                s.load(dataset, label=source.value)
+            # Rewind to what a v1 release left on disk.
+            s.connection.execute("DROP TABLE export_partitions")
+            s.connection.execute("DELETE FROM schema_migrations WHERE version = 2")
+        before = {name: n for name, n in _counts(db).items()}
+        assert before["sleep_sessions"] > 0
+
+        with HealthStore(db) as migrated:
+            assert migrated.schema_version() == SCHEMA_VERSION == 2
+            assert migrated.counts() == before
+            assert migrated.connection.execute(
+                "SELECT count(*) FROM export_partitions"
+            ).fetchone() == (0,)
+            for source, dataset in datasets.items():
+                assert as_dict(migrated.read(sources=[source])) == as_dict(dataset)
+            versions = migrated.connection.execute(
+                "SELECT version FROM schema_migrations ORDER BY 1"
+            ).fetchall()
+            assert [v[0] for v in versions] == [1, 2]
+
+    def test_migrations_are_numbered_without_gaps(self) -> None:
+        from health_pipeline.store import MIGRATIONS
+
+        assert [m[0] for m in MIGRATIONS] == list(range(1, len(MIGRATIONS) + 1))
 
     @pytest.mark.parametrize("table", TABLES, ids=lambda t: t.name)
     def test_ddl_matches_the_dataclasses(self, store: HealthStore, table) -> None:

@@ -39,6 +39,13 @@ All notable changes to this project. The format follows
   for deletions); opt-in Terraform (`enable_webhook`), `python -m tools.replay_webhook`, and replay
   tests.
 
+- **Schema evolution and Parquet** (Phase 2, item 6): unified JSON is now `schema_version` 2
+  (adds `units` and `counts`; v1 files still load) and the DuckDB store gains migration 2
+  (`export_partitions` ledger); `python -m health_pipeline.upgrade` upgrades JSON files and stores
+  with backups and `--dry-run`; `--parquet DIR` exports Hive-partitioned (`source=`/`month=`)
+  Parquet incrementally and crash-safely, `health_pipeline.parquet.read_parquet` reads it back;
+  `python -m tools.bench_parquet` benchmarks five years of synthetic data (`docs/benchmarks.md`).
+
 ### Fixed
 
 - A recovery request that fails with anything other than 404 now fails the run instead of being

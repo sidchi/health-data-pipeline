@@ -11,6 +11,10 @@ Example (all inputs are the committed synthetic samples/fixtures)::
     # Load the same files into a DuckDB store; re-running is a no-op.
     python -m health_pipeline --whoop sample_data/whoop_sample_export.json \\
         --duckdb health.duckdb
+
+    # ...and publish it as Parquet partitioned by source and month (incremental).
+    python -m health_pipeline --whoop sample_data/whoop_sample_export.json \\
+        --duckdb health.duckdb --parquet parquet/
 """
 
 from __future__ import annotations
@@ -52,11 +56,25 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--force", action="store_true", help="with --duckdb, reload files even if already loaded"
     )
+    parser.add_argument(
+        "--parquet",
+        type=Path,
+        metavar="DIR",
+        help="with --duckdb, export the store to DIR as Parquet partitioned by source and month "
+        "(only changed partitions are rewritten)",
+    )
+    parser.add_argument(
+        "--parquet-full", action="store_true", help="with --parquet, rewrite every partition"
+    )
     args = parser.parse_args(argv)
     if not any(getattr(args, s.value) for s in _FLAGS):
         parser.error("give at least one of " + ", ".join(_FLAGS.values()))
     if args.force and not args.duckdb:
         parser.error("--force only applies with --duckdb")
+    if args.parquet and not args.duckdb:
+        parser.error("--parquet exports the DuckDB store, so it needs --duckdb")
+    if args.parquet_full and not args.parquet:
+        parser.error("--parquet-full only applies with --parquet")
     if args.duckdb and args.daily and not args.output:
         parser.error("--daily with --duckdb needs --output")
     return args
@@ -74,6 +92,10 @@ def _load_into_duckdb(args: argparse.Namespace) -> None:
             logging.info("%s", store.load_file(path, source, force=args.force))
         counts = ", ".join(f"{name}={n}" for name, n in store.counts().items())
         logging.info("%s: %s", args.duckdb, counts)
+        if args.parquet:
+            from .parquet import export_parquet
+
+            logging.info("%s", export_parquet(store, args.parquet, full=args.parquet_full))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

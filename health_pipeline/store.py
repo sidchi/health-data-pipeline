@@ -213,6 +213,20 @@ LEFT JOIN naps p USING (source, day)
 LEFT JOIN wk w USING (source, day)
 """
 
+# The Parquet export ledger (migration 2). One row per exported partition says
+# which rows it covered, so the next export rewrites only partitions that changed.
+_EXPORT_LEDGER_DDL = """
+CREATE TABLE export_partitions (
+    destination    VARCHAR   NOT NULL,
+    table_name     VARCHAR   NOT NULL,
+    source         VARCHAR   NOT NULL,
+    month          DATE      NOT NULL,
+    row_count      BIGINT    NOT NULL,
+    through_run_id BIGINT    NOT NULL,
+    exported_at    TIMESTAMP NOT NULL,
+    PRIMARY KEY (destination, table_name, source, month)
+)"""
+
 #: Append-only. Never edit a migration that has shipped; add a new one.
 MIGRATIONS: tuple[tuple[int, str, str], ...] = (
     (
@@ -229,6 +243,7 @@ MIGRATIONS: tuple[tuple[int, str, str], ...] = (
             ]
         ),
     ),
+    (2, "Parquet export ledger (export_partitions)", _EXPORT_LEDGER_DDL),
 )
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

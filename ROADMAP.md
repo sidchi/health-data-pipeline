@@ -22,7 +22,7 @@ Deeper correctness, resilience and operability on top of v1.0. Same rules: sampl
 - [x] 3. Timezone and DST correctness: travel across offsets, DST transitions and sleeps spanning them; Hypothesis property tests for wake-day attribution, durations and DuckDB round trips
 - [x] 4. Resilient WHOOP sync: honour 429 `Retry-After` and 5xx with jittered backoff, incremental fetch from a persisted high-water mark with an overlap window for re-scored records, resumable after a partial failure
 - [x] 5. WHOOP webhooks: an HTTP Cloud Function that verifies the webhook signature, de-duplicates deliveries and fetches only the changed record; Terraform wiring and replay tests
-- [ ] 6. Schema evolution and Parquet: a SCHEMA_VERSION 2 migration path (JSON and DuckDB), partitioned Parquet export by source and month, and a benchmark on five years of synthetic data
+- [x] 6. Schema evolution and Parquet: a SCHEMA_VERSION 2 migration path (JSON and DuckDB), partitioned Parquet export by source and month, and a benchmark on five years of synthetic data
 - [ ] 7. Observability: structured JSON logs, run metrics (records loaded, quality errors, data age) as Cloud Monitoring log-based metrics, and Terraform alert policies for failed runs and stale data
 - [ ] 8. Dashboard insight views: sleep vs. next-day recovery and strain vs. recovery scatter with lag selection, a date-range filter, and data-quality badges read from `quality.json`
 - [ ] 9. Architecture decision records: per-source no-blending, wake-day attribution, DuckDB over SQLite, report-don't-drop data quality, template-first LLM narrative
