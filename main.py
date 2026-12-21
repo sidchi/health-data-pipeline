@@ -7,6 +7,8 @@ refresh token lives in Secret Manager. See README.md for deployment.
 from __future__ import annotations
 
 import logging
+import os
+import time
 from datetime import UTC, datetime
 
 import functions_framework
@@ -21,15 +23,60 @@ from whoop_exporter.gcp import (
     get_access_token,
 )
 from whoop_exporter.ledger import GcsDeliveryLedger
+from whoop_exporter.observability import (
+    REASON_CONFIG,
+    REASON_UNEXPECTED,
+    RunMetrics,
+    configure_logging,
+    set_trace_context,
+)
 from whoop_exporter.summary import format_summary_line
 from whoop_exporter.webhook import DriveRecordSink, WebhookHandler
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+# JSON lines on Cloud Run / Cloud Functions (K_SERVICE is set there), plain text locally;
+# LOG_FORMAT=json|text overrides. See whoop_exporter/observability.py.
+configure_logging()
 logger = logging.getLogger("whoop_exporter.function")
 
 
+def _trace_request(request) -> None:
+    """Tag this request's log lines with its Cloud Trace id (no network calls)."""
+    headers = getattr(request, "headers", None) or {}
+    project = os.environ.get("GCP_PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT")
+    set_trace_context(headers.get("X-Cloud-Trace-Context"), project)
+
+
 def run_export() -> str:
-    """Fetch, upload and return the Drive file id. Raises on any failure."""
+    """Fetch, upload and return the Drive file id. Raises on any failure.
+
+    Whatever happens, the run ends by logging one ``run_finished`` event
+    (:class:`whoop_exporter.observability.RunMetrics`): the log-based metrics and
+    alerts in ``infra/terraform/observability.tf`` are built on it.
+    """
+    started = time.monotonic()
+    try:
+        file_id, data, days_back = _export()
+    except ConfigError as exc:
+        RunMetrics.failure(
+            exc, duration_seconds=time.monotonic() - started, reason=REASON_CONFIG
+        ).log(logger)
+        raise
+    except Exception as exc:
+        RunMetrics.failure(
+            exc, duration_seconds=time.monotonic() - started, reason=REASON_UNEXPECTED
+        ).log(logger)
+        raise
+    RunMetrics.success(
+        data,
+        duration_seconds=time.monotonic() - started,
+        now=datetime.now(UTC),
+        days_back=days_back,
+    ).log(logger)
+    return file_id
+
+
+def _export() -> tuple[str, dict, int]:
+    """Fetch and upload; returns the Drive file id, the export document and the window."""
     settings = load_settings(require_drive_folder=True)
     project_id = default_project_id()
     logger.info("Project %s: fetching %d days of WHOOP data", project_id, settings.days_back)
@@ -49,12 +96,13 @@ def run_export() -> str:
         export_filename(datetime.now(UTC).date()),
         serialize_export(data),
     )
-    return file_id
+    return file_id, data, settings.days_back
 
 
 @functions_framework.http
-def trigger_upload(request):  # noqa: ARG001 (signature required by functions-framework)
+def trigger_upload(request):
     """HTTP handler. Returns 200 on success, 500 (so Scheduler retries) on failure."""
+    _trace_request(request)
     try:
         file_id = run_export()
     except ConfigError as exc:
@@ -109,6 +157,7 @@ def whoop_webhook(request):
     200 = handled or deliberately ignored, 401/400 = reject without retry value,
     5xx = WHOOP should redeliver.
     """
+    _trace_request(request)
     try:
         handler = build_webhook_handler()
     except ConfigError as exc:
