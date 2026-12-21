@@ -41,13 +41,23 @@ import argparse
 import json
 import logging
 import sys
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .connectors import ConnectorError
 from .files import atomic_write_text
 from .insights import InsightOptions, TemplateNarrator, weekly_summaries, write_reports
+from .observability import (
+    OUTCOME_SUCCESS,
+    REASON_INPUT,
+    REASON_UNEXPECTED,
+    RunMetrics,
+    configure_logging,
+    data_age_hours,
+)
 from .quality import QualityReport, check_dataset
 from .reconcile import ReconcileOptions, Reconciliation, reconcile
 from .schema import HealthDataset, Source
@@ -79,6 +89,7 @@ class RunResult:
     quality: QualityReport
     reconciliation: Reconciliation
     reports: list[Path] = field(default_factory=list)
+    metrics: RunMetrics | None = None
 
     def summary(self) -> str:
         spans = ", ".join(f"{s} {a}..{b}" for s, (a, b) in sorted(self.sources.items()))
@@ -112,14 +123,20 @@ def run(
     narrative: bool = True,
     force: bool = False,
     reconcile_options: ReconcileOptions | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> RunResult:
-    """Load ``inputs`` into the store under ``data_dir`` and (re)publish every output."""
+    """Load ``inputs`` into the store under ``data_dir`` and (re)publish every output.
+
+    ``clock`` only feeds the run metrics (data age); no output file depends on it.
+    """
     from .store import HealthStore  # duckdb is an optional dependency of the package
 
+    started = time.monotonic()
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     with HealthStore(data_dir / DB_NAME) as store:
-        loads = [str(store.load_file(path, source, force=force)) for source, path in inputs]
+        results = [store.load_file(path, source, force=force) for source, path in inputs]
+        loads = [str(result) for result in results]
         for line in loads:
             log.info("%s", line)
         dataset = store.read()
@@ -150,6 +167,15 @@ def run(
         summaries = [s.with_narrative(narrator.narrate(s)) for s in summaries]
     reports = write_reports(summaries, data_dir / INSIGHTS_DIR)
 
+    metrics = RunMetrics(
+        OUTCOME_SUCCESS,
+        time.monotonic() - started,
+        records_total=len(dataset),
+        records_loaded=sum(r.inserted + r.updated for r in results),
+        quality_errors=len(quality.errors),
+        quality_warnings=len(quality.warnings),
+        data_age_hours=data_age_hours(max((r.day for r in dataset), default=None), clock()),
+    )
     return RunResult(
         loads=loads,
         days=len(daily),
@@ -158,6 +184,7 @@ def run(
         quality=quality,
         reconciliation=reconciliation,
         reports=reports,
+        metrics=metrics,
     )
 
 
@@ -181,24 +208,41 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="insights narrative: template (default, offline) or none",
     )  # fmt: skip
     parser.add_argument("--force", action="store_true", help="reload inputs even if already loaded")
+    parser.add_argument(
+        "--log-format", choices=("text", "json"), default=None,
+        help="log lines as plain text or one JSON object per line for Cloud Logging "
+        "(default: $LOG_FORMAT, else text)",
+    )  # fmt: skip
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     args = _parse_args(argv)
+    # An explicit flag wins over LOG_FORMAT; wants_json() would also pick JSON on Cloud Run.
+    configure_logging(json_logs=None if args.log_format is None else args.log_format == "json")
     inputs = [(s, p) for s in _FLAGS for p in getattr(args, s.value)]
     if not inputs:
         log.info("no exports given; using the synthetic sample %s", DEFAULT_SAMPLE)
         inputs = [(Source.WHOOP, DEFAULT_SAMPLE)]
+    started = time.monotonic()
     try:
         result = run(
             args.data_dir, inputs, narrative=args.narrative == "template", force=args.force
         )
     except (ConnectorError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        RunMetrics.failure(
+            exc, duration_seconds=time.monotonic() - started, reason=REASON_INPUT
+        ).log(log)
         return 2
+    except Exception as exc:
+        RunMetrics.failure(
+            exc, duration_seconds=time.monotonic() - started, reason=REASON_UNEXPECTED
+        ).log(log)
+        raise
     log.info("ready: %s", result.summary())
+    if result.metrics is not None:
+        result.metrics.log(log)
     return 0
 
 
