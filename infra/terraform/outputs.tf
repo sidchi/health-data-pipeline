@@ -42,3 +42,11 @@ output "webhook_service_account" {
   description = "Share the destination Drive folder with this account as Content manager. Null unless enable_webhook is true."
   value       = var.enable_webhook ? google_service_account.webhook[0].email : null
 }
+
+output "alert_policies" {
+  description = "Cloud Monitoring alert policies (failed runs, stale data). Notifications go to alert_email_addresses; with none set they are visible in the console only."
+  value = {
+    failed_runs = google_monitoring_alert_policy.failed_runs.display_name
+    stale_data  = google_monitoring_alert_policy.stale_data.display_name
+  }
+}

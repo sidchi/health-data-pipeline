@@ -27,6 +27,7 @@ flowchart LR
 | `secrets.tf` | Secret containers and access policy, never secret values |
 | `function.tf` | Source bucket, uploaded archive, the Cloud Function |
 | `scheduler.tf` | Daily Cloud Scheduler job with OIDC auth and retries |
+| `observability.tf` | Log-based metrics from the `run_finished` event, email notification channels and the failed-run and stale-data alert policies |
 | `webhook.tf` | Optional (`enable_webhook`): the public WHOOP webhook receiver, its service account and delivery-ledger bucket |
 | `github_oidc.tf` | Workload Identity pool/provider and the CI deployer (only when `github_repository` is set) |
 
@@ -121,6 +122,23 @@ that touches the function or this directory (plan shown in the run summary) and 
 to `main`. Until `GCP_PROJECT_ID` is set the workflow skips itself, so forks and unconfigured
 clones stay green.
 
+## Monitoring
+
+`observability.tf` builds metrics and alerts from the JSON `run_finished` event the functions log
+(see [Observability](../../README.md#observability)); nothing runs inside the function for it.
+
+| Variable | Default | |
+|---|---|---|
+| `alert_email_addresses` | `[]` | who is emailed; empty keeps the policies without notifying anyone |
+| `failed_runs_alert_threshold` | `2` | failures within an hour; keep above 1 (the Scheduler job retries) and at most `retry_count + 1` |
+| `max_data_age_hours` | `48` | must stay below `days_back * 24`: a run that fetches nothing reports that age (a `precondition` enforces it) |
+| `pipeline_job_logs` | `false` | also build metrics for `python -m health_pipeline.run` logs (job `health_pipeline`) |
+
+The deployer account needs `logging.configWriter`, `monitoring.alertPolicyEditor` and
+`monitoring.notificationChannelEditor` (added to `deployer_roles`; a project owner running the
+first apply already has them). Known gap: a run that never starts (Scheduler paused, function
+deleted) logs nothing, so these alerts cannot see it. Check the Scheduler job's status for that.
+
 ## Checks
 
 * CI runs `terraform fmt -check`, `terraform init -backend=false` and `terraform validate` on every
@@ -128,7 +146,9 @@ clones stay green.
 * `tests/test_terraform.py` parses the configuration and checks it against the Python code: the
   environment it sets satisfies `load_settings(require_drive_folder=True)`, the entry point exists in
   `main.py`, the runtime is a Python version CI tests, `days_back` validation matches the
-  function's range, plus the security invariants above.
+  function's range, that every log-based metric filters on and extracts fields the Python code
+  really emits (`whoop_exporter.observability`), that the alert defaults can fire (and do not
+  page for a failure the Scheduler retry fixes), plus the security invariants above.
 * `tests/test_package_function.py` covers `.gcloudignore` semantics, reproducibility, the
   credential-file guard, and that the real archive imports `main` with nothing else on the path.
 

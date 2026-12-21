@@ -9,3 +9,4 @@ gdrive_folder_id = "REPLACE_WITH_SHARED_DRIVE_FOLDER_ID"
 # time_zone         = "Etc/UTC"
 # github_repository = "your-github-user/health-data-pipeline"
 # enable_webhook    = true   # deploy the public WHOOP webhook receiver (see README)
+# alert_email_addresses = ["you@example.com"]   # who is told about failed runs and stale data
