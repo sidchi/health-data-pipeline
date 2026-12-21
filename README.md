@@ -378,6 +378,61 @@ files are not yet read by `health_pipeline`; merging them into the DuckDB store 
 Recovery ids in the v2 webhook are assumed to be the sleep id, per WHOOP's public documentation;
 verify against a live delivery before relying on it.
 
+## Observability
+
+Both Cloud Functions log **one JSON object per line** on Cloud Run / Cloud Functions, so Cloud
+Logging stores them as structured entries (`severity`, `message`, a Cloud Trace id per request,
+and every other key as `jsonPayload`). Locally the same code prints plain text. `LOG_FORMAT=json`
+or `LOG_FORMAT=text` overrides the choice; `python -m health_pipeline.run --log-format json` does
+the same for the pipeline job.
+
+Every run ends with a single summary event, `run_finished`, and everything else is built on it:
+
+```json
+{"severity":"INFO","message":"run finished in 4.6s: 28 records, newest 5.5h old","event":"run_finished","job":"whoop_export","outcome":"success","duration_seconds":4.568,"records":{"cycles":8,"recovery":8,"sleep":9,"workouts":3},"records_total":28,"data_age_hours":5.5}
+{"severity":"ERROR","message":"run failed (unexpected: ConnectionError) after 2.0s","event":"run_finished","job":"whoop_export","outcome":"failure","duration_seconds":2.0,"failure_reason":"unexpected","error_type":"ConnectionError"}
+```
+
+| Field | Meaning |
+|---|---|
+| `job` | `whoop_export` (the Cloud Function) or `health_pipeline` (`python -m health_pipeline.run`) |
+| `outcome`, `failure_reason`, `error_type` | `success`/`failure`; `config` (bad settings) or `unexpected`; the exception **class** only, never its message |
+| `records_total` | records fetched (export) or in the store after the run (pipeline) |
+| `records_loaded`, `quality_errors`, `quality_warnings` | pipeline only: records inserted or updated this run (0 = nothing new), and the data-quality counts |
+| `data_age_hours` | age of the newest record: export = now minus the newest record time; pipeline = hours since the end of the newest day in the store. A fetch that returns nothing reports `days_back * 24`, so an empty run looks stale instead of healthy |
+
+[`infra/terraform/observability.tf`](infra/terraform/observability.tf) turns the event into
+**log-based metrics** (`*-run-failures`, `*-data-age-hours`, `*-records`, `*-run-duration`, plus
+the pipeline's `*-pipeline-quality-errors` and `*-pipeline-records-loaded` when
+`pipeline_job_logs = true`) and two **alert policies**:
+
+| Alert | Fires when | Why this threshold |
+|---|---|---|
+| failed runs | `failed_runs_alert_threshold` (default 2) runs fail within an hour | Cloud Scheduler retries a failed run, so one failure that its retry fixes should not page; a run that fails every attempt (1 + `retry_count`) does |
+| stale data | the newest record a run fetched is older than `max_data_age_hours` (default 48) | the run succeeded but WHOOP had nothing new: strap not synced, account de-authorised |
+
+```hcl
+alert_email_addresses = ["you@example.com"]   # empty keeps the policies, notifies nobody
+```
+
+Design choices:
+
+* **Logs, not a metrics SDK.** The function writes a log line it already writes; Cloud Logging
+  does the aggregation. No agent, exporter or client library runs in the function, there is
+  nothing to flush before a scale-to-zero shutdown, and the metric definitions live in one
+  Terraform file next to the code that feeds them.
+* **A contract with a test.** The event and field names are constants in
+  `whoop_exporter/observability.py`; `tests/test_terraform.py` parses the Terraform and fails if a
+  metric filter or extractor names something the code does not emit. The pipeline's copy of the
+  formatter (the Docker image does not contain `whoop_exporter`) is pinned to produce
+  byte-identical lines by a parity test.
+* **Failures carry the class, not the message.** Exception text can hold URLs and tokens. It
+  stays in the traceback of the separate ERROR entry (which Error Reporting groups on), as
+  before.
+* **A silent run is invisible to a log-based metric.** If Cloud Scheduler is paused or the
+  function is deleted nothing is logged, so no alert based on these metrics can fire. Watch the
+  Scheduler job's status for that; it is the known gap, not a bug.
+
 ## Sample data
 
 No WHOOP account? `whoop_exporter.sample` simulates one. It is a small, seeded model rather than
