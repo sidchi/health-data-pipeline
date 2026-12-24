@@ -126,3 +126,42 @@ variable "webhook_state_retention_days" {
     error_message = "webhook_state_retention_days must be a whole number of at least 1."
   }
 }
+
+variable "alert_email_addresses" {
+  description = "Email addresses notified by the failed-run and stale-data alert policies. Empty keeps the policies (visible in Cloud Monitoring) but notifies nobody."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for address in var.alert_email_addresses : can(regex("^[^@\\s]+@[^@\\s]+$", address))])
+    error_message = "alert_email_addresses must all look like name@example.com."
+  }
+}
+
+variable "failed_runs_alert_threshold" {
+  description = "Alert when at least this many runs fail within an hour. The Scheduler job retries a failed run, so 1 would page for every transient failure that its own retry fixes; keep it above 1 and at most retry_count + 1."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.failed_runs_alert_threshold >= 1 && floor(var.failed_runs_alert_threshold) == var.failed_runs_alert_threshold
+    error_message = "failed_runs_alert_threshold must be a whole number of at least 1."
+  }
+}
+
+variable "max_data_age_hours" {
+  description = "Alert when the newest WHOOP record a run fetched is older than this. A run that fetches nothing counts as days_back * 24 hours old, so this must stay below that."
+  type        = number
+  default     = 48
+
+  validation {
+    condition     = var.max_data_age_hours >= 1
+    error_message = "max_data_age_hours must be at least 1."
+  }
+}
+
+variable "pipeline_job_logs" {
+  description = "Also create log-based metrics for python -m health_pipeline.run (job health_pipeline) when it runs somewhere that ships logs to this project, for example a Cloud Run job started with --log-format json. Off by default: a laptop or Compose run never reaches Cloud Logging."
+  type        = bool
+  default     = false
+}

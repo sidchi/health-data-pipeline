@@ -61,6 +61,7 @@ resource "google_cloudfunctions2_function" "export" {
       GDRIVE_FOLDER_ID = var.gdrive_folder_id
       DAYS_BACK        = tostring(var.days_back)
       WHOOP_SECRET_ID  = google_secret_manager_secret.this["refresh_token"].secret_id
+      GCP_PROJECT_ID   = var.project_id
     }
 
     secret_environment_variables {

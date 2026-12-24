@@ -46,6 +46,14 @@ All notable changes to this project. The format follows
   Parquet incrementally and crash-safely, `health_pipeline.parquet.read_parquet` reads it back;
   `python -m tools.bench_parquet` benchmarks five years of synthetic data (`docs/benchmarks.md`).
 
+- **Observability** (Phase 2, item 7): both Cloud Functions log JSON lines (Cloud Logging
+  severity, trace correlation, tracebacks Error Reporting can group) and end every run with a
+  `run_finished` event (outcome, duration, record counts, data age; failures carry the exception
+  class only); `python -m health_pipeline.run` logs the same event with records loaded and
+  data-quality counts and takes `--log-format json`. Terraform adds log-based metrics, alert
+  policies for failed runs and stale data (`alert_email_addresses`, `failed_runs_alert_threshold`,
+  `max_data_age_hours`) and opt-in pipeline metrics (`pipeline_job_logs`).
+
 ### Fixed
 
 - A recovery request that fails with anything other than 404 now fails the run instead of being

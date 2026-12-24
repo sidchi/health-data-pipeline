@@ -116,6 +116,7 @@ resource "google_cloudfunctions2_function" "webhook" {
       WHOOP_SECRET_ID           = google_secret_manager_secret.this["refresh_token"].secret_id
       WEBHOOK_STATE_BUCKET      = google_storage_bucket.webhook_state[0].name
       WEBHOOK_TOLERANCE_SECONDS = tostring(var.webhook_tolerance_seconds)
+      GCP_PROJECT_ID            = var.project_id
     }
 
     secret_environment_variables {
