@@ -1,0 +1,20 @@
+{
+  "as_of": null,
+  "counts": {
+    "by_check": {},
+    "error": 0,
+    "warning": 0
+  },
+  "issues": [],
+  "ok": true,
+  "sources": {
+    "whoop": {
+      "days_with_data": 28,
+      "first_day": "2026-01-05",
+      "last_day": "2026-02-01",
+      "records": 109,
+      "span_days": 28
+    }
+  },
+  "version": 1
+}

@@ -30,6 +30,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMMITTED_DAILY = REPO_ROOT / "dashboard" / "public" / "data" / "daily.json"
+COMMITTED_QUALITY = COMMITTED_DAILY.with_name("quality.json")
 SAMPLE_REPORT = REPO_ROOT / "sample_data" / "insights" / "insights-2026-W04-whoop"
 
 
@@ -85,6 +86,12 @@ def check_outputs(base: str) -> bytes:
     # reading comes back as 69.0 where the export had 69. The numbers are equal.
     if json.loads(daily) != json.loads(COMMITTED_DAILY.read_text(encoding="utf-8")):
         raise SmokeError("served daily.json differs from dashboard/public/data/daily.json")
+
+    status, quality = _get(f"{base}/data/quality.json")
+    if status != 200 or json.loads(quality) != json.loads(
+        COMMITTED_QUALITY.read_text(encoding="utf-8")
+    ):
+        raise SmokeError(f"GET /data/quality.json -> {status}, differs from the committed report")
 
     for suffix in (".md", ".json"):
         name = SAMPLE_REPORT.with_suffix(suffix).name
