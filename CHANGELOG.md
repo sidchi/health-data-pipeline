@@ -68,6 +68,9 @@ All notable changes to this project. The format follows
   and a sibling function has rotated the token meanwhile.
 - The `quality` and `reconcile` CLIs share their input flags and loading through
   `health_pipeline.inputs`.
+- **Dashboard insight views** (Phase 2, item 8): sleep-vs-recovery and strain-vs-recovery scatter
+  plots with a selectable lag, custom From/To dates, and data-quality badges read from
+  `quality.json`, which the demo site now publishes beside `daily.json`.
 
 ## [1.0.0] - 2026-12-02
 
