@@ -231,11 +231,6 @@ export function toSeries(data: DailyExport, source: string): DayPoint[] {
   return points.map((p, i) => ({ ...p, hrvBaseline: baseline[i] ?? null }));
 }
 
-/** The trailing `n` calendar days of a series (all of it when `n` is null). */
-export function lastNDays(points: DayPoint[], n: number | null): DayPoint[] {
-  return n === null ? points : points.slice(Math.max(0, points.length - n));
-}
-
 /**
  * Trailing mean over `window` points, skipping nulls. A point whose window has
  * fewer than `minPeriods` values is null, so the baseline does not start from

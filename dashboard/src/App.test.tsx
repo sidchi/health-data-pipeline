@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 
@@ -57,7 +57,8 @@ describe("App", () => {
     await user.click(within(range).getByRole("radio", { name: "7 days" }));
     expect(within(range).getByRole("radio", { name: "7 days" })).toBeChecked();
     expect(tile("Avg recovery")).toBe("60");
-    expect(screen.getByText("Jan 1 – Jan 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("From")).toHaveValue("2026-01-01");
+    expect(screen.getByLabelText("To")).toHaveValue("2026-01-02");
   });
 
   it("shows a readable error for invalid data", async () => {
@@ -96,5 +97,90 @@ describe("App", () => {
     const file = new File(["{not json"], "broken.json", { type: "application/json" });
     await user.upload(screen.getByLabelText("Open daily.json…"), file);
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Couldn’t load data: broken.json:/);
+  });
+
+  const report = (issues: object[]) => ({ version: 1, issues });
+  const flagged = {
+    check: "plausible_range",
+    severity: "error",
+    source: "whoop",
+    day: "2026-01-02",
+    message: "average heart rate above maximum",
+    value: null,
+  };
+  const serveBoth = (quality: unknown) => (url: string) =>
+    Promise.resolve(url.endsWith("quality.json") ? quality : twoSources);
+  const badges = () => within(screen.getByRole("region", { name: "Data quality" }));
+
+  it("badges the quality issues of the source and dates on screen", async () => {
+    const user = userEvent.setup();
+    render(<App fetchJson={serveBoth(report([flagged]))} />);
+    await screen.findByRole("combobox", { name: "Source" });
+    expect(badges().getByText(/1 error/)).toBeInTheDocument();
+    expect(badges().getByText(/average heart rate above maximum/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-01-01" } });
+    expect(badges().getByText(/No quality issues in this view/)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "oura");
+    expect(badges().getByText(/No quality issues in this view/)).toBeInTheDocument();
+  });
+
+  it("says so, and still charts, when the report is missing or unreadable", async () => {
+    render(<App fetchJson={serveBoth({ version: 99, issues: [] })} />);
+    await screen.findByRole("combobox", { name: "Source" });
+    expect(badges().getByText("No quality report for this data")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recovery" })).toBeInTheDocument();
+  });
+
+  it("does not carry the sample's report over to a local file", async () => {
+    const user = userEvent.setup();
+    render(<App fetchJson={serveBoth(report([flagged]))} />);
+    await screen.findByRole("combobox", { name: "Source" });
+    const input = screen.getByLabelText("Open daily.json…");
+    const json = (name: string, body: unknown) =>
+      new File([JSON.stringify(body)], name, { type: "application/json" });
+
+    await user.upload(input, json("daily.json", twoSources));
+    expect(await badges().findByText("No quality report for this data")).toBeInTheDocument();
+
+    await user.upload(input, [
+      json("daily.json", twoSources),
+      json("quality.json", report([{ ...flagged, severity: "warning" }])),
+    ]);
+    expect(await badges().findByText(/1 warning/)).toBeInTheDocument();
+
+    await user.upload(input, json("quality.json", report([])));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/pick daily.json too/);
+  });
+
+  it("filters by custom dates and unchecks the presets", async () => {
+    render(<App fetchJson={serve(twoSources)} />);
+    await screen.findByRole("combobox", { name: "Source" });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-01-02" } });
+    expect(tile("Avg recovery")).toBe("80");
+    const range = screen.getByRole("radiogroup", { name: "Date range" });
+    expect(within(range).queryByRole("radio", { checked: true })).not.toBeInTheDocument();
+  });
+
+  it("re-pairs the strain scatter when the lag changes", async () => {
+    const user = userEvent.setup();
+    render(
+      <App
+        fetchJson={serve({
+          "2026-01-01": { whoop: { strain: 12, readiness_score: 40 } },
+          "2026-01-02": { whoop: { strain: 9, readiness_score: 80 } },
+        })}
+      />,
+    );
+    const card = within(await screen.findByRole("figure", { name: "Strain and recovery" }));
+    const lag = card.getByRole("combobox", { name: "Recovery" });
+    expect(lag).toHaveValue("1");
+    expect(card.getByRole("status")).toHaveTextContent("1 paired day; r needs at least 7");
+
+    await user.selectOptions(lag, "0");
+    expect(card.getByRole("status")).toHaveTextContent("2 paired days");
+    const sleep = screen.getByRole("figure", { name: "Sleep and recovery" });
+    expect(within(sleep).getByRole("combobox", { name: "Recovery" })).toHaveValue("0");
   });
 });

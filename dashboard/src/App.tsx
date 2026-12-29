@@ -6,17 +6,25 @@ import {
   SleepChart,
   StrainChart,
 } from "./components/Charts";
+import { QualityBadges } from "./components/QualityBadges";
+import { RelationshipCharts } from "./components/RelationshipCharts";
 import { SummaryTiles } from "./components/SummaryTiles";
 import {
   type DailyExport,
   DataError,
-  lastNDays,
   listSources,
   parseDailyExport,
-  shortDate,
   summarize,
   toSeries,
 } from "./data";
+import { editRange, type Range, selectRange } from "./dateRange";
+import {
+  issuesInView,
+  looksLikeQualityReport,
+  parseQualityReport,
+  qualityUrlFor,
+  type QualityReport,
+} from "./quality";
 
 export const DEFAULT_DATA_URL = import.meta.env.VITE_DAILY_URL ?? "data/daily.json";
 /**
@@ -36,7 +44,7 @@ const RANGES = [
 type State =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; data: DailyExport; origin: string };
+  | { status: "ready"; data: DailyExport; quality: QualityReport | null; origin: string };
 
 function describe(error: unknown): string {
   if (error instanceof DataError || error instanceof SyntaxError) return error.message;
@@ -73,14 +81,20 @@ export function App({
 }: AppProps) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [source, setSource] = useState<string | null>(null);
-  const [rangeDays, setRangeDays] = useState<number | null>(28);
+  const [range, setRange] = useState<Range>({ kind: "last", days: 28 });
 
   useEffect(() => {
     let cancelled = false;
-    fetchJson(dataUrl)
-      .then((json) => {
-        if (!cancelled)
-          setState({ status: "ready", data: parseDailyExport(json), origin: "sample" });
+    const qualityUrl = qualityUrlFor(dataUrl);
+    // The report is optional: without it the charts still work.
+    const quality = qualityUrl
+      ? fetchJson(qualityUrl)
+          .then(parseQualityReport)
+          .catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([fetchJson(dataUrl).then(parseDailyExport), quality])
+      .then(([data, report]) => {
+        if (!cancelled) setState({ status: "ready", data, quality: report, origin: "sample" });
       })
       .catch((error: unknown) => {
         if (!cancelled) setState({ status: "error", message: describe(error) });
@@ -90,16 +104,27 @@ export function App({
     };
   }, [fetchJson, dataUrl]);
 
-  // A file the viewer picks is parsed in the browser and never uploaded anywhere.
-  async function onPickFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  // Files the viewer picks are parsed in the browser and never uploaded anywhere.
+  // A quality report only applies to the daily view picked along with it.
+  async function onPickFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length === 0) return;
+    let name = "";
     try {
-      const data = parseDailyExport(JSON.parse(await readText(file)));
+      let daily: { name: string; data: DailyExport } | null = null;
+      let quality: QualityReport | null = null;
+      for (const file of files) {
+        name = file.name;
+        const json: unknown = JSON.parse(await readText(file));
+        if (looksLikeQualityReport(json)) quality = parseQualityReport(json);
+        else daily = { name, data: parseDailyExport(json) };
+      }
+      if (!daily) throw new DataError("pick daily.json too; a quality report has nothing to chart");
       setSource(null);
-      setState({ status: "ready", data, origin: file.name });
+      setRange({ kind: "last", days: 28 });
+      setState({ status: "ready", data: daily.data, quality, origin: daily.name });
     } catch (error) {
-      setState({ status: "error", message: `${file.name}: ${describe(error)}` });
+      setState({ status: "error", message: `${name}: ${describe(error)}` });
     }
   }
 
@@ -109,9 +134,19 @@ export function App({
     () => (state.status === "ready" && activeSource ? toSeries(state.data, activeSource) : []),
     [state, activeSource],
   );
-  const points = lastNDays(series, rangeDays);
-  const first = points[0];
-  const last = points.at(-1);
+  const points = selectRange(series, range);
+  // What the From/To inputs show: the chosen days, else the ends of the preset.
+  const shown =
+    range.kind === "between" ? range : { from: points[0]?.day ?? "", to: points.at(-1)?.day ?? "" };
+  const issues =
+    state.status === "ready" && state.quality && activeSource
+      ? issuesInView(state.quality, activeSource, shown.from, shown.to)
+      : null;
+
+  function onPickDay(end: "from" | "to", day: string) {
+    // Browsers report "" while a date is being typed or after it is cleared.
+    if (day) setRange(editRange(shown, end, day));
+  }
 
   return (
     <main className="page">
@@ -138,7 +173,7 @@ export function App({
           )}
           <label className="file-button">
             Open daily.json…
-            <input type="file" accept="application/json,.json" onChange={onPickFile} />
+            <input type="file" accept="application/json,.json" multiple onChange={onPickFiles} />
           </label>
         </div>
       </header>
@@ -173,29 +208,45 @@ export function App({
                   key={r.label}
                   type="button"
                   role="radio"
-                  aria-checked={rangeDays === r.days}
-                  onClick={() => setRangeDays(r.days)}
+                  aria-checked={range.kind === "last" && range.days === r.days}
+                  onClick={() => setRange({ kind: "last", days: r.days })}
                 >
                   {r.label}
                 </button>
               ))}
             </div>
-            {first && last && (
-              <span className="muted range-label">
-                {shortDate(first.day)} – {shortDate(last.day)}
-              </span>
-            )}
+            {(["from", "to"] as const).map((end) => (
+              <label key={end}>
+                {end === "from" ? "From" : "To"}{" "}
+                <input
+                  type="date"
+                  value={shown[end]}
+                  min={series[0]?.day}
+                  max={series.at(-1)?.day}
+                  onChange={(e) => onPickDay(end, e.target.value)}
+                />
+              </label>
+            ))}
           </div>
 
-          <SummaryTiles summary={summarize(points)} />
+          <QualityBadges issues={issues} />
 
-          <div className="grid">
-            <RecoveryChart points={points} source={activeSource} />
-            <StrainChart points={points} />
-            <HrvChart points={points} />
-            <RestingHrChart points={points} />
-            <SleepChart points={points} />
-          </div>
+          {points.length === 0 ? (
+            <p role="status">No data from {activeSource} in these dates.</p>
+          ) : (
+            <>
+              <SummaryTiles summary={summarize(points)} />
+
+              <div className="grid">
+                <RecoveryChart points={points} source={activeSource} />
+                <StrainChart points={points} />
+                <HrvChart points={points} />
+                <RestingHrChart points={points} />
+                <SleepChart points={points} />
+                <RelationshipCharts key={activeSource} points={points} />
+              </div>
+            </>
+          )}
         </>
       )}
     </main>

@@ -2,7 +2,6 @@ import {
   type DailyExport,
   DataError,
   formatHours,
-  lastNDays,
   listSources,
   parseDailyExport,
   recoveryZone,
@@ -11,6 +10,7 @@ import {
   summarize,
   toSeries,
 } from "./data";
+import { selectRange } from "./dateRange";
 
 describe("parseDailyExport", () => {
   it("accepts the --daily view and keeps known metrics", () => {
@@ -124,22 +124,9 @@ describe("toSeries", () => {
     for (let d = 1; d <= 10; d++) {
       days[`2026-03-${String(d).padStart(2, "0")}`] = { whoop: { hrv_rmssd_ms: d * 10 } };
     }
-    const visible = lastNDays(toSeries(days, "whoop"), 2);
+    const visible = selectRange(toSeries(days, "whoop"), { kind: "last", days: 2 });
     // Day 9's baseline averages days 3-9, which the 2-day view does not show.
     expect(visible[0]?.hrvBaseline).toBe(60);
-  });
-});
-
-describe("lastNDays", () => {
-  const series = toSeries({ "2026-01-01": { whoop: {} }, "2026-01-05": { whoop: {} } }, "whoop");
-
-  it("keeps the trailing n calendar days", () => {
-    expect(lastNDays(series, 2).map((p) => p.day)).toEqual(["2026-01-04", "2026-01-05"]);
-  });
-
-  it("returns everything for null or a range longer than the data", () => {
-    expect(lastNDays(series, null)).toHaveLength(5);
-    expect(lastNDays(series, 30)).toHaveLength(5);
   });
 });
 
