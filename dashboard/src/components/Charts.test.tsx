@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { toSeries } from "../data";
-import { HrvChart, niceScale, RecoveryChart, SleepChart, StrainChart } from "./Charts";
+import { HrvChart, RecoveryChart, SleepChart, StrainChart } from "./Charts";
+import { niceScale } from "./chartKit";
 
 const points = toSeries(
   {

@@ -39,6 +39,7 @@ jobs:
         run: |
           test -f site/index.html
           test -f site/data/daily.json
+          test -f site/data/quality.json
           test -f site/insights/index.html
           # The served daily view is the committed sample's (equal as JSON: the
           # DuckDB round trip writes 69 as 69.0, as tools/compose_smoke.py notes).

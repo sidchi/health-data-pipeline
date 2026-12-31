@@ -16,10 +16,10 @@ workflows call it, so CI builds exactly what you can build locally.
 
 What it guarantees:
 
-* **Allowlisted inputs.** From the pipeline it copies only ``data/daily.json``
-  and ``insights/insights-*.{json,md}``. Nothing else under the pipeline's data
-  directory (the DuckDB store above all) can reach the site, even if a future
-  change writes more files into ``public/``.
+* **Allowlisted inputs.** From the pipeline it copies only ``data/daily.json``,
+  ``data/quality.json`` and ``insights/insights-*.{json,md}``. Nothing else under
+  the pipeline's data directory (the DuckDB store above all) can reach the site,
+  even if a future change writes more files into ``public/``.
 * **Browsable reports without a server.** nginx gives ``/insights/`` an
   autoindex; a static host does not, so this writes ``insights/index.html`` and
   an HTML page per report, rendered from the same Markdown the job writes.
@@ -41,6 +41,7 @@ from datetime import date
 from pathlib import Path
 
 DAILY = Path("data") / "daily.json"
+QUALITY = Path("data") / "quality.json"
 INSIGHTS = Path("insights")
 REPORT_GLOB = "insights-*"
 REPORT_SUFFIXES = (".json", ".md")
@@ -281,6 +282,10 @@ def build_site(
     shutil.copytree(dashboard, out, dirs_exist_ok=True)
     (out / DAILY).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(daily, out / DAILY)  # the pipeline's view replaces the bundled sample
+    # The bundled report describes the bundled sample, so it must never outlive it.
+    (out / QUALITY).unlink(missing_ok=True)
+    if (pipeline / QUALITY).is_file():
+        shutil.copyfile(pipeline / QUALITY, out / QUALITY)
 
     insights_out = out / INSIGHTS
     insights_out.mkdir(parents=True, exist_ok=True)

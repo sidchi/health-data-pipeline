@@ -595,7 +595,8 @@ for the store.
 ## Dashboard
 
 [`dashboard/`](dashboard/) is a static React + [Recharts](https://recharts.org/) app that charts
-recovery, HRV, resting heart rate, sleep stages and strain from the unified `--daily` view. It
+recovery, HRV, resting heart rate, sleep stages and strain from the unified `--daily` view, plots
+sleep and strain against recovery, and badges data-quality problems. It
 ships with the synthetic sample, so it works with no account and no backend.
 
 ```bash
@@ -606,21 +607,26 @@ npm run build      # static site in dashboard/dist (relative paths: host it anyw
 ```
 
 To look at your own data, produce the daily view and either open it with **Open daily.json…**
-(parsed in the browser, never uploaded) or point the build at it:
+(parsed in the browser, never uploaded; select a `quality.json` with it to get its badges) or
+point the build at it, with an optional report beside it:
 
 ```bash
 mkdir -p dashboard/public/local   # git-ignored
 python -m health_pipeline --whoop WhoopExport-2026-01-15.json --daily \
     -o dashboard/public/local/daily.json
+python -m health_pipeline.quality --whoop WhoopExport-2026-01-15.json --format json \
+    -o dashboard/public/local/quality.json
 cd dashboard && VITE_DAILY_URL=local/daily.json npm run dev
 ```
 
-The bundled `dashboard/public/data/daily.json` is generated from `sample_data/` and a test fails
-if it drifts:
+The bundled `daily.json` and `quality.json` in `dashboard/public/data/` are generated from
+`sample_data/` and a test fails if either drifts:
 
 ```bash
 python -m health_pipeline --whoop sample_data/whoop_sample_export.json \
     --daily --output dashboard/public/data/daily.json
+python -m health_pipeline.run --data-dir .local-run
+cp .local-run/public/data/quality.json dashboard/public/data/
 ```
 
 Design choices worth knowing:
@@ -629,6 +635,14 @@ Design choices worth knowing:
   scale, so the dashboard picks a source rather than averaging them. WHOOP's green/yellow/red
   recovery zones are only applied to WHOOP data. HRV is labeled RMSSD or SDNN (Apple Watch), never
   mixed.
+* **Lag follows how records are dated.** A sleep and the recovery computed from it are both dated
+  by the wake-up ([`docs/time.md`](docs/time.md)), so a night's own recovery is lag 0, the default.
+  Day strain builds up during the day, so its default is the next morning, lag 1. Lags count
+  calendar days, both ends must be inside the date filter, and Pearson's r is withheld below seven
+  pairs.
+* **No report is not a clean report.** Badges cover the selected source and dates (feed problems
+  such as a stale source always show). With no readable `quality.json` the dashboard says so, and
+  the sample's report is never applied to a file you open.
 * **Gaps stay gaps.** Days without data are null points on a continuous calendar axis, so an
   unscorable night or a week without the strap shows up as a hole instead of being squeezed out.
   Averages skip missing days rather than counting them as zero.

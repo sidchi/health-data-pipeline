@@ -38,6 +38,7 @@ def dashboard(tmp_path: Path) -> Path:
     (dist / "index.html").write_text("<!doctype html><title>Health trends</title>")
     (dist / "assets" / "index-abc123.js").write_text("console.log('app')")
     (dist / "data" / "daily.json").write_text('{"bundled": true}')
+    (dist / "data" / "quality.json").write_text('{"bundled": true}')
     return dist
 
 
@@ -159,6 +160,25 @@ def test_builds_are_byte_identical(dashboard: Path, pipeline_dir: Path, tmp_path
     first = _tree(_build(dashboard, pipeline_dir, tmp_path / "a"))
     second = _tree(_build(dashboard, pipeline_dir, tmp_path / "b"))
     assert first == second
+
+
+def test_the_quality_report_is_the_pipelines(
+    dashboard: Path, pipeline_dir: Path, tmp_path: Path
+) -> None:
+    site = _build(dashboard, pipeline_dir, tmp_path / "site")
+    assert (site / "data" / "quality.json").read_bytes() == (
+        pipeline_dir / "public" / "data" / "quality.json"
+    ).read_bytes()
+
+
+def test_a_bundled_quality_report_never_outlives_the_bundled_data(
+    dashboard: Path, tmp_path: Path
+) -> None:
+    public = tmp_path / "public"
+    (public / "data").mkdir(parents=True)
+    (public / "data" / "daily.json").write_text("{}")
+    build_site(dashboard, public, tmp_path / "site")
+    assert not (tmp_path / "site" / "data" / "quality.json").exists()
 
 
 def test_a_pipeline_without_reports_still_gets_an_index(dashboard: Path, tmp_path: Path) -> None:

@@ -324,6 +324,66 @@ td:first-child {
   font-weight: 600;
 }
 
-.range-label {
+input[type="date"] {
+  font: inherit;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: inherit;
+}
+
+/* Data-quality status. Color is never the only signal: each badge has a mark and words. */
+.quality {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.quality details {
+  flex-basis: 100%;
   margin: 0;
+}
+
+.badge {
+  border: 1px solid var(--badge-color, var(--border));
+  border-radius: 999px;
+  background: var(--surface-1);
+  padding: 2px 10px;
+  font-size: 0.8rem;
+}
+
+.badge-ok {
+  --badge-color: var(--status-good);
+}
+
+.badge-warning {
+  --badge-color: var(--status-warning);
+}
+
+.badge-error {
+  --badge-color: var(--status-critical);
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+
+.chart-controls .muted {
+  margin: 0;
+}
+
+.tooltip {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
 }
