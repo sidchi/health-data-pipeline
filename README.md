@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/sidchi/health-data-pipeline)](CHANGELOG.md)
 
 **[Live demo](https://sidchi.github.io/health-data-pipeline/)** (synthetic sample data) ·
-[Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Architecture](docs/architecture.md) · [Decision records](docs/adr/README.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 Exports [WHOOP](https://developer.whoop.com/) recovery, sleep, strain and workout data
 and writes one JSON document per day (raw records + a per-day summary) to Google Drive.
@@ -698,9 +698,10 @@ How it decides what to flag:
   separate weekly reports.
 
 **Narratives.** By default (`--narrative template`) the narrative is a set of fixed sentences,
-built offline. `--narrative llm` is opt-in. It sends **only the weekly aggregates** (no raw
-records, profile or ids) to the Anthropic Messages API using `ANTHROPIC_API_KEY`. The model is set
-by `--llm-model` or `INSIGHTS_LLM_MODEL`. The LLM path is guarded:
+built offline. `--narrative llm` is opt-in. It sends **only the weekly summary** to the Anthropic
+Messages API using `ANTHROPIC_API_KEY`: the weekly aggregates plus any flagged readings with their
+dates and values (no raw records, profile or ids). The model is set by `--llm-model` or
+`INSIGHTS_LLM_MODEL`. The LLM path is guarded:
 
 * The model behind it is reached through a small `LLMClient` protocol (`complete(system,
   prompt) -> str`), so adding another provider means writing one small class.

@@ -147,6 +147,8 @@ flowchart LR
 
 ## Decisions worth discussing
 
+The choices with the most consequences have their own [decision records](adr/README.md).
+
 | Decision | Why | Trade-off |
 | --- | --- | --- |
 | Export file as the contract between collecting and processing | Each half is testable alone; the processing half also takes Apple Health and Oura files | Drive holds a rolling window, so history lives in DuckDB, not Drive |

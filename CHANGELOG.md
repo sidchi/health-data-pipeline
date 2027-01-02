@@ -9,6 +9,10 @@ All notable changes to this project. The format follows
 
 ### Added
 
+- **Architecture decision records** (Phase 2, item 9): `docs/adr/` records five decisions with their
+  costs and known gaps; `tests/test_adr.py` fails when a record cites a test, file or link that no
+  longer exists. Corrects the description of what `--narrative llm` sends: flagged readings with
+  their dates and values go along with the weekly aggregates.
 - **Data-quality checks** (Phase 2, item 1): `health_pipeline.quality` reports implausible values,
   inverted heart-rate fields, overlapping sleeps, inconsistent sleep stages, odd workout
   durations, coverage gaps and (with `--as-of`) stale or future-dated sources;
