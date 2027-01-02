@@ -25,4 +25,4 @@ Deeper correctness, resilience and operability on top of v1.0. Same rules: sampl
 - [x] 6. Schema evolution and Parquet: a SCHEMA_VERSION 2 migration path (JSON and DuckDB), partitioned Parquet export by source and month, and a benchmark on five years of synthetic data
 - [x] 7. Observability: structured JSON logs, run metrics (records loaded, quality errors, data age) as Cloud Monitoring log-based metrics, and Terraform alert policies for failed runs and stale data
 - [x] 8. Dashboard insight views: sleep vs. next-day recovery and strain vs. recovery scatter with lag selection, a date-range filter, and data-quality badges read from `quality.json`
-- [ ] 9. Architecture decision records: per-source no-blending, wake-day attribution, DuckDB over SQLite, report-don't-drop data quality, template-first LLM narrative
+- [x] 9. Architecture decision records: per-source no-blending, wake-day attribution, DuckDB over SQLite, report-don't-drop data quality, template-first LLM narrative
