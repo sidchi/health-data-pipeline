@@ -59,8 +59,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--narrative", choices=("template", "llm", "none"), default="template",
-        help="template (default, offline), llm (opt-in; sends weekly aggregates to the "
-        "Anthropic API using ANTHROPIC_API_KEY) or none",
+        help="template (default, offline), llm (opt-in; sends the weekly summary, including "
+        "flagged readings, to the Anthropic API using ANTHROPIC_API_KEY) or none",
     )  # fmt: skip
     parser.add_argument("--llm-model", help="model id for --narrative llm")
     parser.add_argument("--window", type=int, default=28, help="baseline window in days")

@@ -350,6 +350,23 @@ def test_ungrounded_numbers(text: str, bad: list[str]) -> None:
     assert ungrounded_numbers(text, facts) == bad
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Resting HR was up 1.4 bpm.",  # the fact is a fall: signs are ignored
+        "Resting HR averaged 4 bpm.",  # a real number (the day count), wrong metric
+        "HRV dropped thirty percent.",  # numbers in words are not seen
+    ],
+)
+def test_grounding_check_known_limits(text: str) -> None:
+    """Wrong statements the check accepts, as documented in ADR 0005.
+
+    Tightening the check should fail this test, and the record should then change.
+    """
+    facts = '{"mean": 57.142, "delta": -1.4, "count": 4}'
+    assert ungrounded_numbers(text, facts) == []
+
+
 class FakeLLM:
     def __init__(self, reply: str | Exception) -> None:
         self.reply = reply
@@ -377,6 +394,14 @@ def test_llm_prompt_holds_only_aggregates(weeks: dict[str, WeeklySummary]) -> No
     assert "days" not in facts and "narrative" not in facts
     for leak in ("user_id", "@example.com", "source_id", "100001"):
         assert leak not in prompt
+
+
+def test_llm_prompt_includes_flagged_readings(weeks: dict[str, WeeklySummary]) -> None:
+    """The prompt is not aggregates only: each anomaly carries its day and value."""
+    week = next(w for w in weeks.values() if w.anomalies)
+    facts = json.loads(build_prompt(week).split("JSON:\n", 1)[1].rsplit("\n\nWrite", 1)[0])
+    sent = {(a["day"], a["value"]) for a in facts["anomalies"]}
+    assert sent == {(d["day"], d["value"]) for d in (a.to_dict() for a in week.anomalies)}
 
 
 @pytest.mark.parametrize(

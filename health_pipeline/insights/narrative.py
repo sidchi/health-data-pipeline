@@ -13,8 +13,8 @@ Two narrators share one interface (:class:`Narrator`):
 The LLM path is guarded so it degrades to the template rather than failing the
 job or publishing something wrong:
 
-* the prompt holds only the weekly aggregates (no raw records, no profile, no
-  identifiers);
+* the prompt holds only the weekly summary: aggregates plus any flagged readings
+  with their dates and values (no raw records, no profile, no identifiers);
 * any error, timeout or empty reply falls back to the template;
 * **grounding check** — every number in the reply must match a number in the
   facts it was given (allowing for rounding). A model that invents a figure
